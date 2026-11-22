@@ -1,7 +1,7 @@
 name: Promote
 
 # New versions go to early testers first (release.yml publishes them as prereleases). Once a day, the
-# newest one that has been out 48 hours becomes "latest", so every installed copy gets it. A line
+# newest one that has been out 24 hours becomes "latest", so every installed copy gets it. A line
 # starting with HOLD in a release's notes keeps it from being promoted (see docs/releasing.md).
 on:
   schedule:
@@ -28,7 +28,7 @@ jobs:
           $Releases = gh release list --limit 50 --json tagName,isPrerelease,isDraft,isLatest,publishedAt | ConvertFrom-Json
           $Ver = { [int]($args[0] -replace '^v0\.1\.', '') }
           $Latest = $Releases | Where-Object isLatest | ForEach-Object { & $Ver $_.tagName }
-          $Cutoff = (Get-Date).ToUniversalTime().AddHours(-48)
+          $Cutoff = (Get-Date).ToUniversalTime().AddHours(-24)
           $Ready = $Releases | Where-Object {
             $_.isPrerelease -and -not $_.isDraft -and $_.tagName -match '^v0\.1\.\d+$' -and
             ([datetime]$_.publishedAt).ToUniversalTime() -lt $Cutoff -and (& $Ver $_.tagName) -gt $Latest
