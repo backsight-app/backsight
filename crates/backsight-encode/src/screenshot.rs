@@ -5,6 +5,12 @@ use crate::{
     ffmpeg::{find_encoder, open_with_options},
 };
 pub(crate) use jxr::Apartment;
+
+/// Holds the process's MTA for good; Backsight calls it first thing, so no thread's own COM
+/// start and end can take the MTA away from WinRT objects (capture, the face detector).
+pub fn hold_com() -> windows::core::Result<()> {
+    Apartment::enter().map(drop)
+}
 pub use jxr::{decode as decode_jxr, encode as encode_jxr};
 use rsmpeg::{
     avcodec::AVCodecContext,

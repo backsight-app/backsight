@@ -2545,6 +2545,8 @@ fn shut_down(engine: &Engine) {
 
 fn main() {
     std::sync::LazyLock::force(&report::STARTED);
+    // Before any thread starts COM: see `hold_com`. A failure is tried again at the first image job.
+    let _ = backsight_encode::screenshot::hold_com();
     if let Some(code) = cli::run() {
         std::process::exit(code);
     }

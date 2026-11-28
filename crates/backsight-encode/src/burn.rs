@@ -385,7 +385,7 @@ impl Painter {
             }
             Place::Top => ((height * 8 / 100, height * 22 / 100), (width as f32 / 11.0 * scale).max(16.0)),
         };
-        // SAFETY: COM is entered on this thread for the objects' lifetime (`_com` drops last);
+        // SAFETY: the process's MTA is held for good (`Apartment`), so COM works on this thread;
         // every pointer passed lives through its call.
         unsafe {
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;

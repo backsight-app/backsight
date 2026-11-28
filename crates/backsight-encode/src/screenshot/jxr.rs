@@ -2,12 +2,11 @@
 use std::{path::Path, ptr::null};
 use windows::{
     Win32::{
-        Foundation::{E_FAIL, E_INVALIDARG, GENERIC_READ, HGLOBAL, RPC_E_CHANGED_MODE, VARIANT_BOOL},
+        Foundation::{E_FAIL, E_INVALIDARG, GENERIC_READ, HGLOBAL, VARIANT_BOOL},
         Graphics::Imaging::*,
         System::{
             Com::{
-                CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-                STREAM_SEEK_END, STREAM_SEEK_SET,
+                CLSCTX_INPROC_SERVER, CoCreateInstance, CoIncrementMTAUsage, STREAM_SEEK_END, STREAM_SEEK_SET,
                 StructuredStorage::{CreateStreamOnHGlobal, PROPBAG2},
             },
             Variant::{VARIANT, VT_BOOL},
@@ -16,26 +15,21 @@ use windows::{
     core::{Error, HSTRING, Interface, PWSTR, Result},
 };
 
-pub(crate) struct Apartment(bool);
+/// COM for WIC and Direct2D on any thread: the process's MTA, kept for good. A per-call
+/// `CoInitializeEx`/`CoUninitialize` could end the MTA while another thread's WinRT objects (the
+/// face detector, windows-core's cached factories) still live in it, which crashed a test run.
+pub(crate) struct Apartment;
 
 impl Apartment {
     pub(crate) fn enter() -> Result<Self> {
-        // SAFETY: A successful call is balanced on this thread after all WIC objects drop.
-        let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        if result == RPC_E_CHANGED_MODE {
-            return Ok(Self(false)); // COM is already initialized in the caller's apartment.
+        static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        // Only success is remembered: a failed try is tried again next time.
+        if !HELD.load(std::sync::atomic::Ordering::Acquire) {
+            // SAFETY: No arguments; the cookie is never given back, so the MTA lasts until the process ends.
+            unsafe { CoIncrementMTAUsage() }?;
+            HELD.store(true, std::sync::atomic::Ordering::Release);
         }
-        result.ok()?;
-        Ok(Self(true))
-    }
-}
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: Balances this thread's successful CoInitializeEx, including S_FALSE.
-            unsafe { CoUninitialize() };
-        }
+        Ok(Self)
     }
 }
 
