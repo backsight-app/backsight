@@ -82,7 +82,9 @@ if ((Get-Content $Settings -Raw) -notmatch '(?m)^sounds = false') { throw 'a cha
 # 3. The AI helper's key (Credential Manager): an update keeps it, an uninstall removes it. The
 # second install over the same version is an update: it never runs the uninstaller, so the key stays.
 $KeyName = 'Backsight/ai/openai'
-function Test-Key { (cmdkey "/list:$KeyName" | Out-String) -match [regex]::Escape($KeyName) }
+# cmdkey echoes the name even when nothing is kept ("Currently stored credentials for <name>: * NONE *"):
+# only a "Target:" line means the key is there.
+function Test-Key { (cmdkey "/list:$KeyName" | Out-String) -match ('Target: .*' + [regex]::Escape($KeyName)) }
 cmdkey "/generic:$KeyName" /user:Backsight /pass:install-test-key | Out-Null
 if (-not (Test-Key)) { throw 'could not plant a test key' }
 Install-Backsight $Installer
