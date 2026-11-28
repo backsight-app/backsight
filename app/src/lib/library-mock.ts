@@ -51,6 +51,8 @@ function make(count: number): LibraryItem[] {
   return items;
 }
 
+const MOCK_SHORT = "C:\\Users\\Player\\Videos\\Backsight\\Shorts\\Alone against three (short).mp4";
+
 export async function mockLibrary(): Promise<Library> {
   const mode = new URLSearchParams(location.search).get("mock");
   await new Promise((r) => setTimeout(r, 250));
@@ -58,7 +60,10 @@ export async function mockLibrary(): Promise<Library> {
   const dirs = { video_dir: "C:\\Users\\Player\\Videos\\Backsight", screenshot_dir: "C:\\Users\\Player\\Pictures\\Backsight" };
   if (mode === "nodir") return { items: [], video_dir: null, screenshot_dir: null };
   if (mode === "empty") return { items: [], ...dirs };
-  return { items: make(mode === "few" ? 14 : 1200), ...dirs };
+  const items = make(mode === "few" ? 14 : 1200);
+  // A short made from an AI helper's pick: its menu has Copy title and description.
+  items.unshift({ ...items.find((i) => i.kind === "video")!, path: MOCK_SHORT, name: MOCK_SHORT.split("\\").pop()!, width: 1080, height: 1920, duration_ms: 30_000 });
+  return { items, ...dirs };
 }
 
 /** There is no real clip to play here, so the preview never arrives. */

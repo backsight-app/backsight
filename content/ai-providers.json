@@ -1,0 +1,143 @@
+{
+  "$comment": "The optional AI helper's services (ADR 0020). kind: how Backsight talks to it (openai, ollama, messages). address: the default, the user may change it. models: preferred ones first in the list the service gives (a name also matches its tags, qwen3 matches qwen3:8b). format: schema (strict JSON schema) or object (plain JSON mode) for OpenAI-style services. version: the Messages API version header. data: shown on the consent screen, from each service's own terms (checked 2026-11). terms: that page, shown under it. download: the model Backsight offers to download through the helper's own download (Ollama's /api/pull, LM Studio's /api/v1/models/download), and its size. installed: files that show the helper is installed on this PC, the app itself or LM Studio's headless llmster, not a tool an uninstall leaves behind (%NAME% is that Windows folder, * any one folder). start: how its own program is started; the first one there is used. notChat: words in a model's name that mark one that can't chat (embeddings, speech, pictures, safety checks); those are left out of the model list. smartFrom: from this many parameters a model on this PC is shown as \"slower, smarter picks\" (glossary ai-model-smart), below it \"quicker, simpler picks\" (ai-model-quick).",
+  "smartFrom": 6000000000,
+  "notChat": ["embed", "whisper", "tts", "transcribe", "speech", "audio", "realtime", "dall-e", "image", "imagen", "veo", "sora", "lyria", "moderation", "guard", "ocr", "rerank", "search", "computer-use", "codex", "babbage", "davinci"],
+  "providers": [
+    {
+      "id": "ollama",
+      "name": "Ollama (on this PC)",
+      "glossary": "ai-provider-ollama",
+      "kind": "ollama",
+      "address": "http://localhost:11434",
+      "models": ["qwen3", "llama3.1", "gemma3", "mistral"],
+      "key": false,
+      "keyUrl": "",
+      "getUrl": "https://ollama.com/download",
+      "download": { "model": "qwen3:8b", "size": "5.2 GB" },
+      "installed": ["%LOCALAPPDATA%\\Programs\\Ollama\\ollama app.exe"],
+      "start": [{ "path": "%LOCALAPPDATA%\\Programs\\Ollama\\ollama app.exe", "args": [] }],
+      "data": "Stays on this PC, unless you pick one of Ollama's cloud models. Then the words go to Ollama's servers; Ollama says it doesn't train on them.",
+      "terms": "https://docs.ollama.com/cloud"
+    },
+    {
+      "id": "lmstudio",
+      "name": "LM Studio (on this PC)",
+      "glossary": "ai-provider-lmstudio",
+      "kind": "openai",
+      "address": "http://localhost:1234/v1",
+      "models": ["qwen/qwen3-8b"],
+      "format": "schema",
+      "key": false,
+      "keyUrl": "",
+      "getUrl": "https://lmstudio.ai",
+      "download": { "model": "qwen/qwen3-8b", "size": "about 5 GB" },
+      "installed": [
+        "%LOCALAPPDATA%\\Programs\\LM Studio\\LM Studio.exe",
+        "%USERPROFILE%\\.lmstudio\\llmster\\*\\llmster.exe"
+      ],
+      "start": [
+        { "path": "%USERPROFILE%\\.lmstudio\\bin\\lms.exe", "args": ["server", "start"] },
+        { "path": "%LOCALAPPDATA%\\Programs\\LM Studio\\LM Studio.exe", "args": [] }
+      ],
+      "data": "Stays on this PC. Nothing is sent over the internet."
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "glossary": "ai-provider-openai",
+      "kind": "openai",
+      "address": "https://api.openai.com/v1",
+      "models": ["gpt-5-mini", "gpt-5-nano", "gpt-4.1-mini"],
+      "format": "schema",
+      "key": true,
+      "keyUrl": "https://platform.openai.com/api-keys",
+      "getUrl": "",
+      "data": "OpenAI doesn't use what you send to train its models unless you opt in, and keeps it up to 30 days.",
+      "terms": "https://developers.openai.com/api/docs/guides/your-data"
+    },
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "glossary": "ai-provider-anthropic",
+      "kind": "messages",
+      "address": "https://api.anthropic.com/v1",
+      "version": "2026-10-21",
+      "models": ["claude-haiku-5-5"],
+      "key": true,
+      "keyUrl": "https://platform.claude.com/settings/keys",
+      "getUrl": "",
+      "data": "Anthropic doesn't use what you send to train its models by default, and keeps it up to 30 days.",
+      "terms": "https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data"
+    },
+    {
+      "id": "gemini",
+      "name": "Google Gemini",
+      "glossary": "ai-provider-gemini",
+      "kind": "openai",
+      "address": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "models": ["gemini-2.5-flash", "gemini-2.5-flash-lite"],
+      "format": "schema",
+      "key": true,
+      "keyUrl": "https://aistudio.google.com/apikey",
+      "getUrl": "",
+      "data": "On the free plan, Google may use what you send to improve its products, and people may read it. On a paid plan it doesn't.",
+      "terms": "https://aistudio.google.com/docs/terms"
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "glossary": "ai-provider-openrouter",
+      "kind": "openai",
+      "address": "https://openrouter.ai/api/v1",
+      "models": ["google/gemini-2.5-flash", "openai/gpt-5-mini", "deepseek/deepseek-chat"],
+      "format": "object",
+      "key": true,
+      "keyUrl": "https://openrouter.ai/keys",
+      "getUrl": "",
+      "data": "Depends on the service OpenRouter passes your words to. Free models may keep what you send or train on it.",
+      "terms": "https://openrouter.ai/docs/guides/privacy/logging"
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "glossary": "ai-provider-groq",
+      "kind": "openai",
+      "address": "https://api.groq.com/openai/v1",
+      "models": ["llama-3.3-70b-versatile"],
+      "format": "object",
+      "key": true,
+      "keyUrl": "https://console.groq.com/keys",
+      "getUrl": "",
+      "data": "Groq doesn't keep what you send by default, apart from logs it keeps up to 30 days, which you can switch off.",
+      "terms": "https://console.groq.com/docs/your-data"
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral",
+      "glossary": "ai-provider-mistral",
+      "kind": "openai",
+      "address": "https://api.mistral.ai/v1",
+      "models": ["mistral-small-latest"],
+      "format": "object",
+      "key": true,
+      "keyUrl": "https://console.mistral.ai/api-keys",
+      "getUrl": "",
+      "data": "Check Mistral's terms for your plan: on some plans what you send may be used to improve its models.",
+      "terms": "https://legal.mistral.ai/terms/data-processing-addendum"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "glossary": "ai-provider-deepseek",
+      "kind": "openai",
+      "address": "https://api.deepseek.com/v1",
+      "models": ["deepseek-chat"],
+      "format": "object",
+      "key": true,
+      "keyUrl": "https://platform.deepseek.com/api_keys",
+      "getUrl": "",
+      "data": "DeepSeek's privacy policy says it is stored in China and may be used for training unless you opt out.",
+      "terms": "https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html"
+    }
+  ]
+}

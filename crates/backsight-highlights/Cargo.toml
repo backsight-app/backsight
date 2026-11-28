@@ -1,0 +1,15 @@
+[package]
+name = "backsight-highlights"
+description = "Backsight highlights: finds the big moments of a recording from its sound and markers (pure Rust)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

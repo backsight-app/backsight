@@ -8,7 +8,7 @@ use backsight_encode::{
     burn::Captions,
     catalog::resolve,
     fsutil::{publish, rename_no_replace},
-    vertical::make_vertical,
+    vertical::{Aspect, make_vertical},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -111,7 +111,11 @@ fn edit<T>(change: impl FnOnce(&mut Vec<Entry>) -> T) -> T {
     edit_at(record_path(), change)
 }
 
-fn edit_at<T>(mut path: Option<PathBuf>, change: impl FnOnce(&mut Vec<Entry>) -> T) -> T {
+/// [`edit`] for any record of jobs at `path` (the shorts' too).
+pub(crate) fn edit_at<E, T>(mut path: Option<PathBuf>, change: impl FnOnce(&mut Vec<E>) -> T) -> T
+where
+    E: Serialize + serde::de::DeserializeOwned + Clone + PartialEq,
+{
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let read = path.as_deref().map(|p| match fs::read(p) {
@@ -126,10 +130,19 @@ fn edit_at<T>(mut path: Option<PathBuf>, change: impl FnOnce(&mut Vec<Entry>) ->
         // that merely can't be read now (antivirus holding it) is left alone.
         Some(Err(e)) if e.kind() == io::ErrorKind::InvalidData => {
             let p = path.as_deref().unwrap_or(Path::new(""));
-            let aside = p.with_extension("json.damaged");
-            tracing::warn!("{} is damaged ({e}); kept as {} and started afresh", p.display(), aside.display());
-            if fs::rename(p, &aside).is_err() {
-                path = None;
+            // Never over an earlier damaged copy: that one gets a time stamp in its name instead.
+            let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+            let first = p.with_extension("json.damaged");
+            let stamped = p.with_extension(format!("json.damaged-{ms}"));
+            let aside = [first, stamped].into_iter().find(|a| rename_no_replace(p, a).is_ok());
+            match &aside {
+                Some(a) => {
+                    tracing::warn!("{} is damaged ({e}); kept as {} and started afresh", p.display(), a.display())
+                }
+                None => {
+                    tracing::warn!("{} is damaged ({e}) and can't be set aside; left as it is", p.display());
+                    path = None;
+                }
             }
             Vec::new()
         }
@@ -160,6 +173,22 @@ fn edit_at<T>(mut path: Option<PathBuf>, change: impl FnOnce(&mut Vec<Entry>) ->
         }
     }
     out
+}
+
+/// The record of vertical jobs read from `text`, for `fuzz/`: what is read is written back whole,
+/// and each clip's vertical name leads back to it.
+#[cfg(fuzzing)]
+pub(crate) fn fuzz(text: &str) {
+    let _ = Shape::from_setting(text);
+    let Ok(entries) = serde_json::from_str::<Vec<Entry>>(text) else { return };
+    let back: Vec<Entry> = serde_json::from_slice(&serde_json::to_vec(&entries).unwrap()).unwrap();
+    assert_eq!(back, entries);
+    for e in &entries {
+        let vertical = vertical_path(&e.wide);
+        if e.wide.file_name().and_then(|n| n.to_str()).is_some() {
+            let _ = (wide_of(&vertical), source_part(&e.wide), same(&e.wide, &vertical));
+        }
+    }
 }
 
 fn forget(wide: &Path) {
@@ -381,7 +410,8 @@ fn make(
         .ok_or("no file format for this clip")?;
     let values = resolve(&c.video_options(venc), settings.video.encoder_options.get(&venc.id));
     // shortcut: x264's own threads run at normal priority; move the encode into a below-normal child process if a slow PC shows stutter.
-    make_vertical(source, vertical, &Catalog::clip_container(container), venc, &values, captions)
+    let shape = Aspect::from_setting(&settings.replay.tall_shape);
+    make_vertical(source, vertical, &Catalog::clip_container(container), venc, &values, shape, captions)
 }
 
 /// The jobs cut off by quitting or a crash: those in the record (wherever their clip is) and those
@@ -404,7 +434,10 @@ pub fn unfinished(folder: &Path) -> Vec<Job> {
             if wide.is_file() {
                 return Some(Job::new(&wide, true));
             }
-            let _ = fs::remove_file(&path);
+            // Only a name Backsight wrote: someone's own "Funny (vertical).mp4.part" stays.
+            if wide.file_stem().and_then(|s| s.to_str()).and_then(recovery::stamp_at).is_some() {
+                let _ = fs::remove_file(&path);
+            }
             None
         })
         .collect();
@@ -507,7 +540,7 @@ mod tests {
         let record = d.join("vertical-jobs.json");
         let entry = Entry { wide: d.join("a.mp4"), keep_wide: true, tries: 0, made: None };
         edit_at(Some(record.clone()), |e| e.push(entry.clone()));
-        assert_eq!(edit_at(Some(record.clone()), |e| e.clone()), vec![entry.clone()]);
+        assert_eq!(edit_at(Some(record.clone()), |e: &mut Vec<Entry>| e.clone()), vec![entry.clone()]);
         assert_eq!(files(&d), vec![record.clone()], "no .part left");
         fs::write(&record, b"{ not json").unwrap();
         edit_at(Some(record.clone()), |e| {
@@ -515,7 +548,21 @@ mod tests {
             e.push(entry.clone());
         });
         assert_eq!(fs::read(d.join("vertical-jobs.json.damaged")).unwrap(), b"{ not json", "kept aside");
-        assert_eq!(edit_at(Some(record.clone()), |e| e.clone()), vec![entry], "crash counting goes on");
+        assert_eq!(
+            edit_at(Some(record.clone()), |e: &mut Vec<Entry>| e.clone()),
+            vec![entry.clone()],
+            "crash counting goes on"
+        );
+        // Damaged again: the first damaged copy stays, the second gets a time-stamped name.
+        fs::write(&record, b"{ broken again").unwrap();
+        edit_at(Some(record.clone()), |e| e.push(entry.clone()));
+        assert_eq!(fs::read(d.join("vertical-jobs.json.damaged")).unwrap(), b"{ not json", "the first copy kept");
+        let second: Vec<_> = files(&d)
+            .into_iter()
+            .filter(|f| f.file_name().unwrap().to_string_lossy().starts_with("vertical-jobs.json.damaged-"))
+            .collect();
+        assert_eq!(second.len(), 1, "{second:?}");
+        assert_eq!(fs::read(&second[0]).unwrap(), b"{ broken again");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -614,17 +661,20 @@ mod tests {
         fs::write(game.join("b.mp4"), b"").unwrap();
         fs::write(game.join("b (vertical).mp4.part"), b"").unwrap();
         // Half a vertical clip whose wide clip was deleted since: removed.
-        fs::write(d.join("c (vertical).mp4.part"), b"").unwrap();
+        let c = d.join("c 2026-11-17 14.03.07 (vertical).mp4.part");
+        fs::write(&c, b"").unwrap();
         // Not ours to touch.
         fs::write(d.join("d.mp4.part"), b"").unwrap();
+        fs::write(d.join("Funny (vertical).mp4.part"), b"").unwrap();
         fs::write(d.join("e (vertical).mp4"), b"").unwrap();
 
         let jobs = unfinished_in(&d, &d);
         assert_eq!(jobs, vec![resumed(d.join("a.mp4"), false, false), resumed(game.join("b.mp4"), true, false)]);
         let recorded = edit(|e| e.iter().filter(|e| e.wide.starts_with(&d)).count());
         assert_eq!(recorded, 2, "jobs found by their files are written down too");
-        assert!(!d.join("c (vertical).mp4.part").exists());
+        assert!(!c.exists());
         assert!(d.join("d.mp4.part").exists() && d.join("e (vertical).mp4").exists());
+        assert!(d.join("Funny (vertical).mp4.part").exists(), "a stranger's file without Backsight's stamp");
         jobs.iter().for_each(|j| forget(&j.wide));
         let _ = fs::remove_dir_all(&d);
     }

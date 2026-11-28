@@ -17,6 +17,7 @@ assert.equal(formatBytes(512 * 1024 ** 2), "512 MB");
 assert.equal(formatClock(125_000), "2:05");
 assert.equal(isVertical(item({ width: 594, height: 1056 })), true);
 assert.equal(isVertical(item({ width: 1920, height: 1080 })), false);
+assert.equal(isVertical(item({ width: 1080, height: 1080 })), true, "square vertical clips count");
 assert.equal(isVertical(item({ width: null, height: null })), false);
 assert.equal(isVertical(item({ kind: "screenshot", width: 1080, height: 1920 })), false);
 assert.equal(formatClock(3_725_000), "1:02:05");

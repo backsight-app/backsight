@@ -1,0 +1,57 @@
+# 0021. Shorts follow the action, and a webcam box stacks the tall short
+
+- **Status:** Accepted
+- **Date:** 2026-11-21
+
+## Context
+
+A short ([ADR 0019](0019-shorts-format.md)) shows a slice of a wide video: a 9:16 crop of a 1080p recording is under a third of its width. Until now that slice was always the middle, so a fight at the side of the screen, or the character in a third-person game, could be cut off. Streamers' recordings often show a webcam in a corner, which the middle slice cuts off too.
+
+Constraints: no face or object model (too large, and in games the only face is the webcam). Nothing reads the game (hard rule 1). Shorts are at most 3 minutes and are made in their own background process ([ADR 0019](0019-shorts-format.md)), never while recording. No per-frame heap allocation in the frame loop (hard rule 8). Pure logic stays pure Rust with unit tests (hard rule 4).
+
+## Decision
+
+**Follow the action with a light first pass.** When the short is made, a first pass samples its part in bursts: from a keyframe it decodes 250 ms (two readings 100 ms apart), then skips the packets up to the next keyframe (a frame can only be decoded from its keyframe, so nothing skipped is needed; the decoder is flushed before the next burst). Bursts start at least 1.5 s apart, so with a keyframe every second every other group is skipped whole: keyframes are the costliest frames. Backsight's own recordings have a keyframe every 2 s, so every group gets a burst. Each reading measures where the picture changed since 100 ms before: luma samples on a grid of about 160×90 (whatever the size), a sample counting as changed when it moved by more than 16 levels (above compression noise), counted per column. The crop-wide window with the most change is the target, centred on the change inside it. A step is ignored (no target) when too little changed, or when the window changes less than 1.3 times the picture as a whole: change everywhere (a camera turning in a first-person game) says nothing about where to look. The pure logic is `crates/backsight-encode/src/framing.rs`; the decoding is in `short.rs`.
+
+**A path, not a jump, except at a cut.** A frame where most of the picture changed and its brightness mix (a 16-bin histogram) moved too starts a new shot; between bursts the first frame of a burst is compared with the last of the one before, so a cut is seen at the next burst (usually a keyframe, where encoders put cuts). A camera turning keeps its mix, so game footage isn't cut. At a cut the crop jumps to the new shot's action (a jump at a cut can't be seen; a glide after one looks restless), and a shot under 2 s keeps one place. Inside a longer shot: a step without a target keeps the last place (the start takes the first, so the short starts on the action); targets are averaged over ±1 s; the crop only sets off when the action is more than a fifth of its width from its centre (a dead zone, so a still scene and small jitter never move it), then eases towards it, at most 0.4 frame widths a second (crossing a 1080p frame takes about 2 s); the glide is averaged again over ±0.3 s so its speed never jumps. Nothing to follow anywhere: the middle, as before. The encode then crops each frame at the path's place for its time, interpolated between steps and rounded to even pixels (4:2:0). The path is one number per 100 ms (at most 1,800 for 3 minutes), made once; measuring and cropping allocate nothing per frame (the sample buffers are made once, the crop only moves plane pointers).
+
+**The cost.** Measured on a 60 s 1918×1078 30 fps H.264 screen recording (a keyframe every second), release build, NVENC, the first pass timed on its own: **2.4 to 4.7 s** over four runs (271 of 1,800 frames decoded), against **19 to 27 s** for the whole centred short in the same runs: **about 12 to 18 % extra**. (The PC was also building other code, which is why the runs vary.) The first version decoded every frame and cost +16.6 s (+60 %); decoding only the bursts brought it to about a quarter (+25 %), and skipping every other group to the number above. It is spent only in the shorts process, at low priority, while not recording, so it never touches the game or the replay buffer. At under a fifth extra, following is **on by default** (`shorts.follow_action` in `content/default-settings.json`), with a switch on the Shorts page. The first pass takes the first 10 % of the short's progress, runs once (the x264 retry reuses its path), stops reading once past the part's end, and is skipped when the game's part can't move. The figure holds for files with a keyframe index (MP4, MKV); MPEG-TS and FLV are read from 10 s before the part (ADR 0019) and that lead-in is decoded in full. Intra-only video (every frame a keyframe) still gets 250 ms bursts.
+
+**The webcam box.** In the sheet, **Webcam: Mark…** shows a still of the video and the user drags a box around the webcam. It is kept per game in `%APPDATA%\Backsight\facecams.json` (written temp-then-rename; a file that can't be read is set aside as `.json.damaged`, never written over), in parts of the picture (0 to 1), so one box fits every recording size. The game is the video's folder inside the clips folder ("A folder per game"), else its name before Backsight's time stamp, else its whole name: what recordings already carry, with no new record kept.
+
+- **Tall shorts are stacked:** the whole box on top, scaled to 1080 wide (at most 768 of the 1920 rows; a box taller than that takes in more of the picture at its sides rather than being cut), the game below in the shape that is left, following the action. When the game's part shares rows with the webcam, it is kept to the wider side of the webcam that fits it (centre and path alike), so the webcam doesn't show twice.
+- **Square and 4:5 are not stacked:** they are too short for two parts to stay readable, so they are one crop, as without a box.
+- In every shape the webcam never counts as action (its samples are left out), so a talking face doesn't pull the crop.
+
+**The choice travels with the job.** `Request` (the jobs file and the child's argument) gains `follow` and `facecam`, both `#[serde(default)]`, so jobs written before this are still read and stay centred. Backsight fills them in when the short is asked for (the setting and the game's box), not the window, so a job picked up after a restart is made as it was asked for.
+
+**The kind of video picks how it is followed** (added 2026-11-24). The sheet asks "What kind of video?"; the answer is remembered per game (`video-kinds.json`, like the webcam boxes) and travels in `Request.kind` (`#[serde(default)]`: older jobs are "other"). `videoKinds` in `content/encoders.json` maps each kind to a `framing::Mode`:
+- **Action** ("other"): as above, unchanged.
+- **Game** (third-person, strategy, sports): the first pass also keeps which samples changed at each step; samples that stayed the same in 90 % of the steps where most of the picture changed are the game's overlay (health, map, buttons) and are left out, and those steps are measured again. Without this, in a game whose world turns with the camera the overlay was the only still part, so the crop chased the side away from it. A still background (a talking video) has no busy steps and nothing is left out.
+- **Crosshair** (first-person shooters): as Game, and the crop's left edge stays within 15 % of its width of the middle, so it leans towards action at most a little.
+- **Faces** (talking, IRL): Windows' own face detector (`Windows.Media.FaceAnalysis`, no download) looks at one frame per burst; the face followed is the biggest, counting up to double the more of it moves, and keeps being followed unless another scores 1.5 times more, so two people of the same size never make the crop swing. In a stacked short, faces in the webcam box are left out (it is shown on top). A face found holds until the next look; a look that finds none, and the time before the first face, follow the action, so a camera turned away from the person goes back to the action. Faces are looked for on a frame measured against the one 100 ms before, never a burst's first frame, so how much a face moves is real. Talking and IRL videos frame faces also with "Follow the action" off (that is what the kind was chosen for); the other kinds keep to the switch. The same path, dead zone and speed limit apply, so a face is followed as smoothly as action. Only panning: zooming in on a face would change the crop's size per frame, which the encode path doesn't do yet.
+
+**Vertical clips stay centred** ([ADR 0015](0015-vertical-clips.md)): they are made after every save, and an extra pass on each would cost every user; shorts are made on purpose.
+
+## Alternatives considered
+
+| Option | Why not |
+| --- | --- |
+| A face or object model | Tens of MB, and a GPU fight with the game; in games the only face is the webcam, which the box covers. |
+| A first pass decoding every frame | Measured +16.6 s on a 26.9 s short (+60 %): too much for a default. |
+| Keyframes only (`skip_frame` `nokey`) | Cheaper still, but two frames 1 to 2 s apart differ almost everywhere in a game, so there is rarely anything to follow. |
+| Skipping non-reference frames (`skip_frame` `noref`) | Saves nothing on streams without B-frames, such as Windows' own screen recordings. |
+| One pass with a look-ahead of decoded frames | The ±1 s average needs that much look-ahead: about 30 to 50 full frames, 150 MB at 1080p and over 500 MB at 4K, in a background process. |
+| One pass, following causally (no look-ahead) | The crop lags the action by about a second and misses the start of every fight. |
+| Motion vectors from the decoder (`export_mvs`) | Still a full decode; vectors are per codec and missing in intra frames, and luma difference is simpler and works for every codec. |
+| Skipping the deblocking filter in the first pass | Measured on the same file: no faster (13.2 s with, 14.2 s without, noise). |
+| Stacking square and 4:5 too | Each part would be a thin strip; the box still keeps the webcam out of the action measure there. |
+| Remembering the box per file | The webcam sits in the same place in every recording of a game; per game means drawing it once. |
+
+## Consequences
+
+- A short that follows takes about 12 to 18 % longer. The path has a reading every 1.5 to 2 s rather than every 100 ms, which suits a crop that glides anyway; quick action between two bursts is caught at the next one. A file with keyframes far apart (10 s, as some other recorders write) gets few readings and follows coarsely.
+- Skipping packets relies on each keyframe group decoding on its own. An open-GOP file's first frames after a skipped stretch may decode badly; they are only measured, never shown, and a decoding error there makes that short centred.
+- Games where change is everywhere (first-person camera turns) mostly stay centred, which suits a crosshair in the middle. A busy part of the HUD (a chat box, a minimap) can attract the crop with the kind "other"; the dead zone and the 1.3 ratio keep small ones from doing so, and the game kinds leave still overlay out. A kill feed that changes often is not still, so it can still count as action.
+- The webcam can still show twice in a stacked short when neither side of it has room for the game's part (a webcam near the middle of the picture).
+- `framing::layout` decides every short's geometry; its tests check that every part lies inside the frame, is even, and fills the short.

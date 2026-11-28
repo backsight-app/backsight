@@ -5,20 +5,21 @@
 | Document | Covers |
 | --- | --- |
 | [install.md](install.md) | Install, update, uninstall, SmartScreen and antivirus, problem reports |
-| [privacy.md](privacy.md) | Network connections and local data |
+| [shorts.md](shorts.md) | Find highlights, make shorts, framing, captions, the optional AI helper |
+| [privacy.md](privacy.md) | Network connections, the AI helper, model downloads and local data |
 
 ## Architecture
 
 | Document | Covers |
 | --- | --- |
-| [overview.md](architecture/overview.md) | Process model, crates, threads, data flow |
+| [overview.md](architecture/overview.md) | Process model, crates, threads, background jobs, data flow |
 | [capture-pipeline.md](architecture/capture-pipeline.md) | Capture, GPU color conversion, encoders, muxing, screenshots |
 | [replay-buffer.md](architecture/replay-buffer.md) | Instant Replay ring buffer and clip saving |
 | [audio.md](architecture/audio.md) | Desktop, microphone and per-game audio; sync and tracks |
 | [hotkeys.md](architecture/hotkeys.md) | Raw Input hotkeys, mouse buttons, clash detection |
-| [library.md](architecture/library.md) | Library scan, cache, thumbnails, hover previews |
+| [library.md](architecture/library.md) | Library scan, cache, thumbnails, hover previews, shorts in the Library |
 | [settings-and-content.md](architecture/settings-and-content.md) | Settings schema, content files, glossary |
-| [testing.md](architecture/testing.md) | Test tiers, hardware checks, performance measurements |
+| [testing.md](architecture/testing.md) | Test tiers, hardware checks, fuzzing and mutation testing, performance measurements |
 
 ## Reference
 

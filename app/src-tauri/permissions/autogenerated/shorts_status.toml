@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shorts-status"
+description = "Enables the shorts_status command without any pre-configured scope."
+commands.allow = ["shorts_status"]
+
+[[permission]]
+identifier = "deny-shorts-status"
+description = "Denies the shorts_status command without any pre-configured scope."
+commands.deny = ["shorts_status"]

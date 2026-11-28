@@ -143,8 +143,8 @@ export function applyFilters(items: LibraryItem[], f: Filters, tab: Tab, now = D
   );
 }
 
-/** A video taller than it is wide, such as a vertical clip (ADR 0015). */
-export const isVertical = (i: LibraryItem) => i.kind === "video" && !!i.width && !!i.height && i.height > i.width;
+/** A phone-shaped video: taller than wide or square, such as a vertical clip (ADR 0015). */
+export const isVertical = (i: LibraryItem) => i.kind === "video" && !!i.width && !!i.height && i.height >= i.width;
 
 export const totalBytes = (items: LibraryItem[]) => items.reduce((n, i) => n + i.bytes, 0);
 

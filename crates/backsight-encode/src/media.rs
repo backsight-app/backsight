@@ -56,6 +56,31 @@ fn positive(v: i32) -> Option<u32> {
     u32::try_from(v).ok().filter(|v| *v > 0)
 }
 
+/// Where the file's chapters start, in ms, leaving out one at zero (Backsight's "Start" chapter):
+/// for Backsight's recordings, the markers and the clips saved while recording. Empty without any.
+pub fn chapters(path: &Path) -> Result<Vec<u64>> {
+    let input = open_input(path)?;
+    let count = input.nb_chapters as usize;
+    if count == 0 || input.chapters.is_null() {
+        return Ok(Vec::new());
+    }
+    // SAFETY: FFmpeg keeps `nb_chapters` valid chapter pointers in `chapters` while `input` is open.
+    let list = unsafe { std::slice::from_raw_parts(input.chapters, count) };
+    let mut starts: Vec<u64> = list
+        .iter()
+        .filter(|c| !c.is_null())
+        // SAFETY: a non-null entry of that list, read only while `input` is open.
+        .map(|&c| unsafe {
+            (*c).start.saturating_mul(1000).saturating_mul((*c).time_base.num.into())
+                / i64::from((*c).time_base.den.max(1))
+        })
+        .filter_map(|ms| u64::try_from(ms).ok().filter(|ms| *ms > 0))
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    Ok(starts)
+}
+
 /// Reads the container and stream headers (no decoding beyond what FFmpeg needs to fill them in).
 pub fn probe(path: &Path) -> Result<MediaInfo> {
     let input = open_input(path)?;
@@ -199,8 +224,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// A JPEG of the keyframe at about 10% in, at most 480 px on each side.
 pub fn thumbnail(src: &Path, dst: &Path) -> Result<()> {
+    thumbnail_at(src, dst, None)
+}
+
+/// [`thumbnail`] of the keyframe at or before `at_ms` (`None`: about 10% in).
+pub fn thumbnail_at(src: &Path, dst: &Path, at_ms: Option<u64>) -> Result<()> {
     let mut d = Decoder::open(src)?;
-    d.seek(d.duration_us / 10)?;
+    d.seek(at_ms.map_or(d.duration_us / 10, |ms| (ms as i64).saturating_mul(1000)))?;
     // The first frame after the seek is the keyframe: no need to decode up to the exact time.
     let frame = match d.next()? {
         Some((f, _)) => f,
@@ -279,13 +309,20 @@ fn hdr_to_sdr_rgb(frame: &AVFrame, w: i32, h: i32) -> Result<AVFrame> {
 /// One PQ-coded BT.2020 RGB pixel (0..1) as sRGB (0..1). 203 nits, HDR's "paper white", becomes
 /// near-white; brighter highlights roll off softly instead of clipping.
 fn pq_to_sdr(pq: [f32; 3]) -> [f32; 3] {
+    sdr_linear(pq.map(pq_linear)).map(srgb_encode)
+}
+
+/// One PQ code value (0..1) as linear light, 1.0 at 203 nits (SDR white). Per channel, so a short
+/// looks it up in a table instead of two `powf` per sample.
+pub fn pq_linear(e: f32) -> f32 {
     const SDR_WHITE_NITS: f32 = 203.0;
-    let nits = |e: f32| {
-        let (m1, m2, c1, c2, c3) = (0.159_301_76, 78.843_75, 0.835_937_5, 18.851_563, 18.687_5);
-        let p = e.clamp(0.0, 1.0).powf(1.0 / m2);
-        ((p - c1).max(0.0) / (c2 - c3 * p)).powf(1.0 / m1) * 10_000.0
-    };
-    let [r, g, b] = pq.map(|e| nits(e) / SDR_WHITE_NITS);
+    let (m1, m2, c1, c2, c3) = (0.159_301_76, 78.843_75, 0.835_937_5, 18.851_563, 18.687_5);
+    let p = e.clamp(0.0, 1.0).powf(1.0 / m2);
+    ((p - c1).max(0.0) / (c2 - c3 * p)).powf(1.0 / m1) * 10_000.0 / SDR_WHITE_NITS
+}
+
+/// Linear BT.2020 RGB ([`pq_linear`]) as linear BT.709 RGB in 0..1.
+pub fn sdr_linear([r, g, b]: [f32; 3]) -> [f32; 3] {
     // BT.2020 to BT.709 primaries, in linear light; out-of-gamut colours clip at 0.
     let lin = [
         1.660_5 * r - 0.587_6 * g - 0.072_9 * b,
@@ -302,10 +339,12 @@ fn pq_to_sdr(pq: [f32; 3]) -> [f32; 3] {
     } else {
         1.0
     };
-    lin.map(|v| {
-        let v = (v * scale).min(1.0);
-        if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
-    })
+    lin.map(|v| (v * scale).min(1.0))
+}
+
+/// Linear light (0..1) to sRGB coding (0..1).
+pub fn srgb_encode(v: f32) -> f32 {
+    if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
 }
 
 /// Where each preview snippet starts and ends, in microseconds: `SNIPPETS` of `SNIPPET_US`
@@ -399,6 +438,68 @@ pub const SPEECH_RATE: i32 = 16_000;
 /// floats at [`SPEECH_RATE`], from the file's start: silence fills any gap before the track's
 /// first sample, so times match the video. For captions; runs after the save, never per frame.
 pub fn read_speech(path: &Path, track: Option<usize>) -> Result<Vec<f32>> {
+    let mut out = Vec::new();
+    decode_mono(path, track, SPEECH_RATE, 0, &mut |s| {
+        out.extend_from_slice(s);
+        true
+    })?;
+    Ok(out)
+}
+
+/// Like [`read_speech`], but only `start_ms..end_ms` of the file (fewer samples at the file's end).
+/// Seeks there first, so a part of a 3-hour recording reads in moments. For a short's captions.
+pub fn read_speech_range(path: &Path, track: Option<usize>, (start_ms, end_ms): (u64, u64)) -> Result<Vec<f32>> {
+    let want = (end_ms.saturating_sub(start_ms) * SPEECH_RATE as u64 / 1000) as usize;
+    let mut out = Vec::with_capacity(want);
+    decode_mono(path, track, SPEECH_RATE, start_ms, &mut |s| {
+        out.extend_from_slice(&s[..s.len().min(want - out.len())]);
+        out.len() < want
+    })?;
+    Ok(out)
+}
+
+/// The sample rate sound levels are measured at: enough for loudness, cheap to resample to.
+const LEVEL_RATE: i32 = 8_000;
+/// Samples per level: half a second.
+const LEVEL_STEP: usize = LEVEL_RATE as usize / 2;
+
+/// How loud audio track `track` of `path` is (counting audio tracks only), in dBFS per half second
+/// from the file's start (silence is about -100). Streams the track: memory stays small however
+/// long the file is. For finding highlights; runs in the background, never per frame.
+pub fn audio_levels(path: &Path, track: usize) -> Result<Vec<f32>> {
+    let (mut levels, mut sum, mut n) = (Vec::new(), 0.0f64, 0usize);
+    decode_mono(path, Some(track), LEVEL_RATE, 0, &mut |s| {
+        for &x in s {
+            sum += f64::from(x) * f64::from(x);
+            n += 1;
+            if n == LEVEL_STEP {
+                levels.push(db(sum / n as f64));
+                (sum, n) = (0.0, 0);
+            }
+        }
+        true
+    })?;
+    if n > 0 {
+        levels.push(db(sum / n as f64));
+    }
+    Ok(levels)
+}
+
+/// Mean square to dBFS, floored at -100 (silence).
+fn db(mean_square: f64) -> f32 {
+    (10.0 * (mean_square + 1e-10).log10()) as f32
+}
+
+/// Decodes audio track `track` (the last one when `None`) as mono floats at `rate`, handing them to
+/// `sink` piece by piece from `from_ms` into the file, starting with silence for any gap before the
+/// track's first sample there. Stops early when `sink` returns false.
+fn decode_mono(
+    path: &Path,
+    track: Option<usize>,
+    rate: i32,
+    from_ms: u64,
+    sink: &mut dyn FnMut(&[f32]) -> bool,
+) -> Result<()> {
     let mut input = open_input(path)?;
     let audio: Vec<usize> = (0..input.streams().len())
         .filter(|&i| input.streams()[i].codecpar().codec_type == ffi::AVMEDIA_TYPE_AUDIO)
@@ -416,26 +517,56 @@ pub fn read_speech(path: &Path, track: Option<usize>) -> Result<Vec<f32>> {
     ctx.set_pkt_timebase(tb);
     ctx.open(None).map_err(|e| format!("can't open the sound decoder: {e}"))?;
     let mono = AVChannelLayout::from_nb_channels(1);
-    let mut swr =
-        SwrContext::new(&mono, ffi::AV_SAMPLE_FMT_FLT, SPEECH_RATE, &ctx.ch_layout, ctx.sample_fmt, ctx.sample_rate)
-            .map_err(|e| format!("can't resample this sound track: {e}"))?;
+    let mut swr = SwrContext::new(&mono, ffi::AV_SAMPLE_FMT_FLT, rate, &ctx.ch_layout, ctx.sample_fmt, ctx.sample_rate)
+        .map_err(|e| format!("can't resample this sound track: {e}"))?;
     swr.init().map_err(|e| format!("can't resample this sound track: {e}"))?;
     let start_us = if input.start_time == NOPTS { 0 } else { input.start_time };
     let duration_us = input.duration;
+    let from_us = start_us + from_ms as i64 * 1000;
+    // MPEG-TS and FLV have no index: a seek can land late, so go back 10 s, and not at all near the
+    // file's start (the samples before `from_ms` are skipped either way).
+    let unindexed = ["mpegts", "flv"].iter().any(|n| input.iformat().name().to_bytes().starts_with(n.as_bytes()));
+    let seek_us = from_us - if unindexed { 10_000_000 } else { 0 };
+    if from_ms > 0 && seek_us > start_us {
+        let ts = rescale(seek_us, 1, 1_000_000, tb.num.into(), tb.den.into());
+        input.seek(stream as i32, ts, ffi::AVSEEK_FLAG_BACKWARD as i32).map_err(|e| format!("can't seek: {e}"))?;
+    }
 
     let mut out = Vec::new();
     let mut first = true;
-    let mut drain = |ctx: &mut AVCodecContext, swr: &mut SwrContext, out: &mut Vec<f32>| -> Result<()> {
+    // Samples before `from_ms` that the seek brought along.
+    let mut skip = 0usize;
+    // Hands `out` on past `skip`; false once `sink` wants no more.
+    let mut feed = |out: &mut Vec<f32>, skip: &mut usize| -> bool {
+        let k = (*skip).min(out.len());
+        *skip -= k;
+        let more = out.len() == k || sink(&out[k..]);
+        out.clear();
+        more
+    };
+    let mut drain = |ctx: &mut AVCodecContext, swr: &mut SwrContext, out: &mut Vec<f32>| -> Result<bool> {
         loop {
             match ctx.receive_frame() {
                 Ok(f) => {
                     if std::mem::take(&mut first) && f.best_effort_timestamp != NOPTS {
-                        let lead_us = to_us(f.best_effort_timestamp, tb).saturating_sub(start_us);
-                        out.resize(lead_samples(lead_us, duration_us), 0.0);
+                        let lead_us = to_us(f.best_effort_timestamp, tb).saturating_sub(from_us);
+                        skip = (lead_us.saturating_neg().max(0) * i64::from(rate) / 1_000_000) as usize;
+                        let mut lead = lead_samples(lead_us, duration_us, rate);
+                        while lead > 0 {
+                            let k = lead.min(65_536);
+                            out.resize(k, 0.0);
+                            if !feed(out, &mut 0) {
+                                return Ok(false);
+                            }
+                            lead -= k;
+                        }
                     }
-                    resample(swr, Some(&f), out)?;
+                    resample(swr, Some(&f), 1, out)?;
+                    if !feed(out, &mut skip) {
+                        return Ok(false);
+                    }
                 }
-                Err(RsmpegError::DecoderDrainError | RsmpegError::DecoderFlushedError) => return Ok(()),
+                Err(RsmpegError::DecoderDrainError | RsmpegError::DecoderFlushedError) => return Ok(true),
                 Err(e) => return Err(format!("decoding the sound failed: {e}")),
             }
         }
@@ -443,23 +574,32 @@ pub fn read_speech(path: &Path, track: Option<usize>) -> Result<Vec<f32>> {
     while let Some(p) = input.read_packet().map_err(|e| format!("reading failed: {e}"))? {
         if p.stream_index as usize == stream {
             ctx.send_packet(Some(&p)).map_err(|e| format!("decoding the sound failed: {e}"))?;
-            drain(&mut ctx, &mut swr, &mut out)?;
+            if !drain(&mut ctx, &mut swr, &mut out)? {
+                return Ok(());
+            }
         }
     }
     ctx.send_packet(None).map_err(|e| format!("decoding the sound failed: {e}"))?;
-    drain(&mut ctx, &mut swr, &mut out)?;
+    if !drain(&mut ctx, &mut swr, &mut out)? {
+        return Ok(());
+    }
+    drop(drain);
     // The resampler's last few samples.
-    while resample(&mut swr, None, &mut out)? > 0 {}
-    Ok(out)
+    while resample(&mut swr, None, 1, &mut out)? > 0 {
+        if !feed(&mut out, &mut skip) {
+            break;
+        }
+    }
+    Ok(())
 }
 
 /// Silence before a sound track's first sample (`lead_us` after the file's start), in samples at
-/// [`SPEECH_RATE`]. A damaged file's timestamps can claim hours (gigabytes of silence): the gap
+/// `rate`. A damaged file's timestamps can claim hours (gigabytes of silence): the gap
 /// never exceeds the file's length (`duration_us`, unknown when not positive) or [`MAX_LEAD_US`].
-fn lead_samples(lead_us: i64, duration_us: i64) -> usize {
+fn lead_samples(lead_us: i64, duration_us: i64, rate: i32) -> usize {
     let most = if duration_us > 0 { duration_us.min(MAX_LEAD_US) } else { MAX_LEAD_US };
     let lead_us = lead_us.clamp(0, most);
-    (lead_us * i64::from(SPEECH_RATE) / 1_000_000) as usize
+    (lead_us * i64::from(rate) / 1_000_000) as usize
 }
 
 /// Ten minutes (38 MB of samples); a real clip's sound starts within its first seconds.
@@ -467,18 +607,24 @@ fn lead_samples(lead_us: i64, duration_us: i64) -> usize {
 // captions; raise the cap or pad lazily if such files ever need captions.
 const MAX_LEAD_US: i64 = 600_000_000;
 
-/// Appends `frame` (or, with `None`, what the resampler still holds) to `out`; returns the count.
-fn resample(swr: &mut SwrContext, frame: Option<&AVFrame>, out: &mut Vec<f32>) -> Result<usize> {
+/// Appends `frame` (or, with `None`, what the resampler still holds) to `out` as packed float
+/// samples of `channels` channels; returns the samples per channel added.
+pub(crate) fn resample(
+    swr: &mut SwrContext,
+    frame: Option<&AVFrame>,
+    channels: usize,
+    out: &mut Vec<f32>,
+) -> Result<usize> {
     let n = frame.map_or(0, |f| f.nb_samples);
     let room = swr.get_out_samples(n).max(0) as usize;
     let len = out.len();
-    out.resize(len + room, 0.0);
+    out.resize(len + room * channels, 0.0);
     let mut dst = out[len..].as_mut_ptr().cast::<u8>();
     let src = frame.map_or(std::ptr::null(), |f| f.extended_data as *const *const u8);
-    // SAFETY: `dst` points at `room` free f32 samples (mono, packed: one plane); `src` is the
-    // decoded frame's plane pointers for `n` samples, or null to flush.
+    // SAFETY: `dst` points at `room` free sample frames of `channels` packed f32 (one plane); `src`
+    // is the decoded frame's plane pointers for `n` samples, or null to flush.
     let got = unsafe { swr.convert(&mut dst, room as i32, src, n) }.map_err(|e| format!("resampling failed: {e}"))?;
-    out.truncate(len + got as usize);
+    out.truncate(len + got as usize * channels);
     Ok(got as usize)
 }
 
@@ -526,14 +672,21 @@ mod tests {
     }
 
     #[test]
+    fn levels_are_dbfs_floored_at_silence() {
+        assert!((db(1.0) - 0.0).abs() < 1e-4, "full scale");
+        assert!((db(0.25) + 6.02).abs() < 0.01, "half amplitude is -6 dB");
+        assert!((db(0.0) + 100.0).abs() < 1e-3, "silence");
+    }
+
+    #[test]
     fn silence_before_the_sound_is_bounded() {
-        assert_eq!(lead_samples(1_500_000, 60_000_000), 24_000, "1.5 s");
-        assert_eq!(lead_samples(-5, 60_000_000), 0);
-        assert_eq!(lead_samples(90_000_000, 60_000_000), 960_000, "never past the end");
-        assert_eq!(lead_samples(1_000_000, i64::MIN), 16_000, "unknown length");
-        assert_eq!(lead_samples(1_000_000, 0), 16_000, "a length of 0 is unknown too");
+        assert_eq!(lead_samples(1_500_000, 60_000_000, SPEECH_RATE), 24_000, "1.5 s");
+        assert_eq!(lead_samples(-5, 60_000_000, SPEECH_RATE), 0);
+        assert_eq!(lead_samples(90_000_000, 60_000_000, SPEECH_RATE), 960_000, "never past the end");
+        assert_eq!(lead_samples(1_000_000, i64::MIN, SPEECH_RATE), 16_000, "unknown length");
+        assert_eq!(lead_samples(1_000_000, 0, SPEECH_RATE), 16_000, "a length of 0 is unknown too");
         // A damaged timestamp near i64::MAX: at most ten minutes, not an overflow or exabytes.
-        assert_eq!(lead_samples(i64::MAX, i64::MAX), 9_600_000);
+        assert_eq!(lead_samples(i64::MAX, i64::MAX, SPEECH_RATE), 9_600_000);
     }
 
     #[test]

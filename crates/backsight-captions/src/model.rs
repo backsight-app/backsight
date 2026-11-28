@@ -36,6 +36,35 @@ pub const VAD: ModelFile = ModelFile {
     sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
 };
 pub const FILES: [ModelFile; 2] = [WHISPER, VAD];
+/// Whisper small, multilingual, 5-bit (MIT): better words, about three times slower than base.
+/// An optional second download; used for clip captions, shorts and titles once there (highlights
+/// keep the standard one: they only need the gist, fast).
+pub const BETTER: ModelFile = ModelFile {
+    name: "ggml-small-q5_1.bin",
+    size: 190_085_487,
+    sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+};
+/// Whisper large-v3-turbo, multilingual, 5-bit (MIT): a little better than small and slower than
+/// real time on a laptop CPU, so it captions only shorts (a minute of speech), never whole videos.
+pub const BEST: ModelFile = ModelFile {
+    name: "ggml-large-v3-turbo-q5_0.bin",
+    size: 574_041_195,
+    sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+};
+/// Extras first: a Remove stopped by a file in use then leaves the standard pair, and the page
+/// keeps its Remove button.
+const EVERY: [ModelFile; 4] = [BEST, BETTER, VAD, WHISPER];
+
+/// The Whisper model to use in `dir`: the best one there, `BEST` only `for_shorts`.
+pub fn whisper(dir: &Path, for_shorts: bool) -> PathBuf {
+    let pick = [BEST, BETTER].into_iter().filter(|f| for_shorts || f.name != BEST.name).find(|f| has(dir, f));
+    dir.join(pick.unwrap_or(WHISPER).name)
+}
+
+/// Whether `file` is downloaded in `dir`.
+pub fn has(dir: &Path, file: &ModelFile) -> bool {
+    fs::metadata(dir.join(file.name)).is_ok_and(|m| m.len() == file.size)
+}
 
 /// `%APPDATA%\Backsight\models`.
 pub fn dir() -> Result<PathBuf, String> {
@@ -44,19 +73,20 @@ pub fn dir() -> Result<PathBuf, String> {
         .map_err(|e| format!("Backsight couldn't find its settings folder. ({e})"))
 }
 
-/// Bytes the download fetches.
-pub fn download_size() -> u64 {
-    FILES.iter().map(|f| f.size).sum()
+/// Bytes the download of `files` fetches.
+pub fn download_size(files: &[ModelFile]) -> u64 {
+    files.iter().map(|f| f.size).sum()
 }
 
-/// Every file is there at its size. (The hash is checked when it is downloaded.)
+/// Every file of the standard download is there at its size. (The hash is checked when it is
+/// downloaded.)
 pub fn installed(dir: &Path) -> bool {
-    FILES.iter().all(|f| fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size))
+    FILES.iter().all(|f| has(dir, f))
 }
 
-/// Deletes the model files (and any unfinished download), nothing else in `dir`.
+/// Deletes every model file (and any unfinished download), nothing else in `dir`.
 pub fn remove(dir: &Path) -> io::Result<()> {
-    for f in FILES {
+    for f in EVERY {
         for path in [dir.join(f.name), part(dir, &f)] {
             match fs::remove_file(path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -73,19 +103,24 @@ fn part(dir: &Path, f: &ModelFile) -> PathBuf {
 
 const NO_NETWORK: &str = "Backsight couldn't download captions. Check your internet connection and try again.";
 
-/// Downloads the missing files into `dir`, calling `progress(done, total)` in bytes. Stops with
-/// an error when `cancel` is set. Each file is written to `.part`, checked, then renamed.
-pub fn download(dir: &Path, mut progress: impl FnMut(u64, u64), cancel: &AtomicBool) -> Result<(), String> {
+/// Downloads those of `files` missing from `dir`, calling `progress(done, total)` in bytes. Stops
+/// with an error when `cancel` is set. Each file is written to `.part`, checked, then renamed.
+pub fn download(
+    dir: &Path,
+    files: &[ModelFile],
+    mut progress: impl FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<(), String> {
     // The same TLS setup as the updater: rustls with ring (a second install is a harmless no-op).
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::blocking::Client::builder()
         .user_agent(concat!("Backsight/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| plain(NO_NETWORK, &e))?;
-    let total = download_size();
+    let total = download_size(files);
     let mut done = 0;
-    for f in FILES {
-        if fs::metadata(dir.join(f.name)).is_ok_and(|m| m.len() == f.size) {
+    for &f in files {
+        if has(dir, &f) {
             done += f.size;
             continue;
         }
@@ -255,8 +290,26 @@ mod tests {
             fs::File::create(dir.path().join(f.name)).unwrap().set_len(f.size).unwrap();
         }
         let mut calls = vec![];
-        download(dir.path(), |done, total| calls.push((done, total)), &AtomicBool::new(false)).unwrap();
-        assert_eq!(calls, [(download_size(), download_size())]);
+        download(dir.path(), &FILES, |done, total| calls.push((done, total)), &AtomicBool::new(false)).unwrap();
+        assert_eq!(calls, [(download_size(&FILES), download_size(&FILES))]);
+    }
+
+    #[test]
+    fn the_best_model_there_is_used_and_turbo_only_for_shorts() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |f: &ModelFile| fs::File::create(dir.path().join(f.name)).unwrap().set_len(f.size).unwrap();
+        let name = |p: PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(name(whisper(dir.path(), true)), WHISPER.name);
+        put(&BEST);
+        assert_eq!(name(whisper(dir.path(), true)), BEST.name);
+        assert_eq!(name(whisper(dir.path(), false)), WHISPER.name, "turbo is too slow for whole videos");
+        put(&BETTER);
+        assert_eq!(name(whisper(dir.path(), false)), BETTER.name);
+        assert_eq!(name(whisper(dir.path(), true)), BEST.name);
+        fs::write(dir.path().join(BEST.name), "half").unwrap();
+        assert_eq!(name(whisper(dir.path(), true)), BETTER.name, "a wrong size isn't there");
+        remove(dir.path()).unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0, "Remove deletes the extras too");
     }
 
     #[test]
@@ -269,19 +322,19 @@ mod tests {
 
     #[test]
     fn release_files_are_pinned() {
-        for f in FILES {
+        for f in EVERY {
             assert_eq!(f.sha256.len(), 64);
             assert!(f.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
         }
-        assert!((60_000_000..62_000_000).contains(&download_size()), "about 61 MB, as the UI says");
+        assert!((60_000_000..62_000_000).contains(&download_size(&FILES)), "about 61 MB, as the UI says");
     }
 
     /// Downloads the real files from the release into a temporary folder.
     #[test]
-    #[ignore = "network: downloads about 61 MB; run by hand"]
+    #[ignore = "network: downloads about 830 MB; run by hand"]
     fn the_release_serves_the_pinned_files() {
         let dir = tempfile::tempdir().unwrap();
-        download(dir.path(), |_, _| {}, &AtomicBool::new(false)).unwrap();
-        assert!(installed(dir.path()));
+        download(dir.path(), &EVERY, |_, _| {}, &AtomicBool::new(false)).unwrap();
+        assert!(installed(dir.path()) && has(dir.path(), &BETTER) && has(dir.path(), &BEST));
     }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-first-words"
+description = "Enables the first_words command without any pre-configured scope."
+commands.allow = ["first_words"]
+
+[[permission]]
+identifier = "deny-first-words"
+description = "Denies the first_words command without any pre-configured scope."
+commands.deny = ["first_words"]

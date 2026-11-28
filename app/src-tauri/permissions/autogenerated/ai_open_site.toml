@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-open-site"
+description = "Enables the ai_open_site command without any pre-configured scope."
+commands.allow = ["ai_open_site"]
+
+[[permission]]
+identifier = "deny-ai-open-site"
+description = "Denies the ai_open_site command without any pre-configured scope."
+commands.deny = ["ai_open_site"]

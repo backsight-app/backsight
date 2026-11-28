@@ -1,0 +1,20 @@
+[package]
+name = "backsight-ai"
+description = "Backsight's optional AI helper for highlights: text only, the user's own provider or a local model."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+# The versions and TLS setup the captions download and the updater already use.
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+
+[lints]
+workspace = true

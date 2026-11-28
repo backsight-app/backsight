@@ -44,7 +44,7 @@ if (process.argv.includes("--screens")) {
     await page.hover('[role="option"][data-value="nvenc-hevc"]');
   });
   await shot("video", "tooltip.png", async () => {
-    await page.click('button[aria-pressed="false"]'); // Advanced mode
+    await page.click("summary:has-text('More options')");
     await page.hover('[data-term="multipass"]');
   });
   await shot("hotkeys", "hotkeys.png");

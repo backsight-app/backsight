@@ -25,8 +25,12 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs): Promise<T> {
 /** Call once per page. */
 export function watchPage(): void {
   if (!isTauri()) return;
-  addEventListener("error", (e) =>
-    logProblem("error", `${e.message} (${e.filename}:${e.lineno}:${e.colno})${e.error?.stack ? `\n${e.error.stack}` : ""}`));
+  addEventListener("error", (e) => {
+    // The browser's own notice that some sizes wait for the next frame (harmless by the standard;
+    // it comes from its internal observers when the page grows, e.g. the AI helper's status).
+    if (e.message.startsWith("ResizeObserver loop")) return;
+    logProblem("error", `${e.message} (${e.filename}:${e.lineno}:${e.colno})${e.error?.stack ? `\n${e.error.stack}` : ""}`);
+  });
   addEventListener("unhandledrejection", (e) => logProblem("error", `unhandled: ${describe(e.reason)}`));
   // Hidden pages' timers are slowed down, so the page says whether it is shown.
   const beat = () => void tauriInvoke("ui_heartbeat", { visible: !document.hidden }).catch(() => {});

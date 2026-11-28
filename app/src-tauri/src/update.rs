@@ -72,10 +72,11 @@ pub fn check_in_background(app: AppHandle) {
 }
 
 /// Installing at start is tried once per version: a broken installer must not restart Backsight
-/// over and over. A marker in the temp folder remembers the try.
+/// over and over. `auto-update-tried.txt` in the app folder (not the temp folder, which cleanup
+/// tools empty) keeps the version last tried; a folder that can't be written never tries.
 fn first_try(version: &str) -> bool {
-    let marker = std::env::temp_dir().join(format!("backsight-auto-update-{version}"));
-    std::fs::OpenOptions::new().write(true).create_new(true).open(marker).is_ok()
+    let Ok(dir) = backsight_config::app_dir() else { return false };
+    first_start_in(&dir.join("auto-update-tried.txt"), version)
 }
 
 /// Downloads and checks the newest release, then closes Backsight (finishing a running recording
@@ -229,12 +230,12 @@ mod tests {
     fn an_update_found_is_ready_and_installs_at_start_once_per_version() {
         *crate::lock(&READY) = Some("9.8.7".into());
         assert_eq!(ready().as_deref(), Some("9.8.7"));
-        let version = format!("0.0.0-test-{}", std::process::id());
-        let marker = std::env::temp_dir().join(format!("backsight-auto-update-{version}"));
-        let _ = std::fs::remove_file(&marker);
-        assert!(first_try(&version), "the first time");
-        assert!(!first_try(&version), "never again");
-        std::fs::remove_file(&marker).unwrap();
+        // As `first_try` does, in a test folder rather than the real app folder.
+        let dir = tempfile::tempdir().unwrap();
+        let tried = dir.path().join("auto-update-tried.txt");
+        assert!(first_start_in(&tried, "0.2.0"), "the first time");
+        assert!(!first_start_in(&tried, "0.2.0"), "never again");
+        assert!(first_start_in(&tried, "0.2.1"), "a newer version is tried once too");
         assert!(installed().is_err(), "a test build isn't an installed copy");
     }
 

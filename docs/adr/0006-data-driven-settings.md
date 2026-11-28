@@ -5,7 +5,7 @@
 
 ## Context
 
-Backsight exposes about a dozen encoders, each with 5–12 options, plus containers, audio formats and screenshot formats. Every one needs a label, an explanation, valid values, a default, an FFmpeg mapping, and Simple or Advanced visibility. Hand-coding these in both Rust and the UI would drift within weeks.
+Backsight exposes about a dozen encoders, each with 5–12 options, plus containers, audio formats and screenshot formats. Every one needs a label, an explanation, valid values, a default, an FFmpeg mapping, and whether it sits in the folded "More options" group. Hand-coding these in both Rust and the UI would drift within weeks.
 
 ## Decision
 

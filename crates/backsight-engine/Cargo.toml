@@ -9,9 +9,12 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+backsight-captions.workspace = true
 backsight-config.workspace = true
 toml.workspace = true
 backsight-encode.workspace = true
+backsight-highlights.workspace = true
+backsight-ai.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 dunce = "1"
@@ -35,6 +38,7 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Security",
+    "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_Media_Multimedia",
     "Win32_System_Com",

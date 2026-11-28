@@ -37,10 +37,26 @@ CI can't see a GPU, so every pipeline stage has a **CPU stand-in**: synthetic fr
 | Vertical clips | Centred 9:16 crop, never enlarged (`vertical.rs` unit tests); a wide clip becomes a 9:16 clip with its audio, and a broken clip leaves nothing (`backsight-encode/tests/vertical.rs`, x264); job bookkeeping: Vertical vs Both, failed jobs keep the wide clip, cut-off jobs found again after a crash or a folder change, no duplicate after a crash, quitting defers a job (`backsight-engine/src/vertical.rs`) | 1 |
 | Captions | Cue timing, line wrapping, noise and repeat filtering, SRT format (`cues.rs`); model install checks size and SHA-256 and a stopped download leaves nothing (`model.rs`); one job at a time, stuck processes killed (`queue.rs`); files never replaced (`lib.rs`). A real transcription needs the models and is ignored by default; the model-release download test is ignored (network) | 1, manual |
 | Burned-in captions | SRT parsing, white text on a black outline blended into NV12 and P010, newest of overlapping captions (`burn.rs`) | 1 |
+| Highlights | Loud fights, shouting, markers and saved clips found and ranked; steady sound and single bangs ignored; edges moved to a nearby pause; lively talk in talking-only videos; exact scores (`backsight-highlights`). The job: split recordings searched as one, to-do list kept over a restart, live progress and its time left (`highlights.rs`, `highlights/live.rs`) | 1 |
+| Shorts | A part of a wide clip becomes a short in each shape; HDR and 144 FPS sources become 60 FPS standard video; sound and picture stay together at the edges; closed GOPs; MP3 sound, turned phone videos and unreadable files refused plainly; captions burned in (`backsight-encode/tests/short.rs`, x264). Job queue, file names, webcam boxes and video kinds (`shorts.rs`) | 1 |
+| Framing | The crop follows an off-centre fight smoothly, stays centred when nothing or everything changes, jumps at a cut, ignores the webcam and a game's still HUD, keeps a shooter near the crosshair; faces fall back to the action (`framing.rs`, `tests/short.rs`). Windows' face detector itself is checked on an empty picture | 1 |
+| AI helper | Every kind of service against a fake one on this PC: good answers, broken JSON, thinking text, wrong key, too many requests, slow, huge; the address check; strict answer checks (times inside the video, rules, hooks, titles cleaned) (`backsight-ai`). Whether a model fits graphics cards from none to 24 GB, its memory against what Ollama loaded on a test laptop, Best available never chosen by name (`fit.rs`) | 1 |
+| Other apps' hotkeys | The app list, each saved-keys reader (NVIDIA, AMD, Game Bar, OBS, ShareX, Magpie, PowerToys, Greenshot) on sample files; clashes and taken keys; fallback keys (`overlays/`) | 1 |
+| Automatic lightening | The speed test keeps settings with room, steps a slow encoder down, moves a CPU encoder to a working graphics card first, caches its answer until something changes (`tune.rs`, `overload.rs`) | 1 |
+| Crash and stuck reports | Reports name no user, PC, address, clip or clip folder (`crash.rs`); a stuck step is reported once, a PC that slept doesn't count, only the newest reports are kept (`watchdog.rs`); problem and GitHub reports hide the user and the AI helper's address and never overwrite a file (`report.rs`) | 1 |
 | Game-window rules | Full-screen windows only take over, HDR falls back to standard video, a failing HDR window capture is given up, capture follows a returning monitor (`capture::target`); kept clips trimmed from a keyframe (`session.rs`) | 1 |
 | Updates | Update errors are plain, and a bad signature never reads as a network problem (`update.rs`). Download, signature check and install are checked by hand | 1, manual |
 | Benchmarks | `criterion` on pure hot paths (below) | local, CI compare |
 | UI | `npm run build`; screenshots from `npm run screenshots`, reviewed by eye when views change | 1, manual |
+
+## Fuzzing and mutation testing
+
+Both run by hand, not in CI; commands are in [DEVELOPMENT.md](../DEVELOPMENT.md#everyday-commands).
+
+- **Fuzzing** (`fuzz/`, cargo-fuzz with AddressSanitizer) feeds random and mutated input to every reader of files and text Backsight doesn't control: the settings file, other apps' saved keys (OBS, JSON, INI and registry formats), media files, game and file names, captions (`.srt` and Whisper output), AI answers and Ollama's model details, language codes, and the shorts, highlights and webcam-box lists. Seed each target's `corpus/<target>/` with real files first. A crash found this way becomes an ordinary unit test with the input that caused it.
+- **Mutation testing** (cargo-mutants) changes the code on purpose (a `<` becomes `<=`, a value becomes 0) and checks that some test fails. It has been run on the pure logic: caption cues, framing, sentence snapping, highlight scoring and the model-fit choice. A change no test notices gets a test.
+
+Long runs: a 3-hour run in a game showed memory and graphics memory staying steady.
 
 ## Test media
 

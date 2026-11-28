@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-highlights-for"
+description = "Enables the highlights_for command without any pre-configured scope."
+commands.allow = ["highlights_for"]
+
+[[permission]]
+identifier = "deny-highlights-for"
+description = "Denies the highlights_for command without any pre-configured scope."
+commands.deny = ["highlights_for"]

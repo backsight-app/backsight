@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-short"
+description = "Enables the open_short command without any pre-configured scope."
+commands.allow = ["open_short"]
+
+[[permission]]
+identifier = "deny-open-short"
+description = "Denies the open_short command without any pre-configured scope."
+commands.deny = ["open_short"]

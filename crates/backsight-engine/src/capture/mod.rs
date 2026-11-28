@@ -6,4 +6,5 @@ pub mod d3d;
 pub mod foreground;
 pub(crate) mod hdr;
 pub mod target;
+pub mod vram;
 pub mod wgc;

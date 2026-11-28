@@ -2,6 +2,14 @@
   import Icon from "../lib/components/Icon.svelte";
   import Kbd from "../lib/components/Kbd.svelte";
   import OverlayClashes from "../lib/components/OverlayClashes.svelte";
+  import HighlightsReady from "../lib/components/HighlightsReady.svelte";
+  import CountUp from "../lib/components/CountUp.svelte";
+  import ProgressBar from "../lib/components/ProgressBar.svelte";
+  import StatusDot from "../lib/components/StatusDot.svelte";
+  import Tick from "../lib/components/Tick.svelte";
+  import { live as liveState } from "../lib/live.svelte";
+  import { fadeQuick, rise } from "../lib/motion";
+  import { pick } from "../lib/highlights.svelte";
   import { thumbSrc } from "../lib/components/LibraryCard.svelte";
   import { clashesFor, clashSignature, takenClashes, type Scan } from "../lib/overlays";
   import { catalog, formatDuration } from "../lib/content";
@@ -11,10 +19,11 @@
   import { installUpdate, loadScan } from "../lib/setup";
   import { invoke } from "../lib/uiwatch";
   import { onMount, tick, untrack } from "svelte";
-  import { app, type ReplayStatus } from "../lib/settings.svelte";
+  import { app } from "../lib/settings.svelte";
 
   const s = $derived(app.settings);
-  let live = $state<ReplayStatus | null>(null);
+  // The engine's live state, shared with the side menu (lib/live.svelte.ts).
+  const live = $derived(liveState.status);
   // The encoder can't keep up (engine's overload watch); `lighter` says what the button changed.
   let overload = $state<string | null>(null);
   let lighter = $state("");
@@ -57,7 +66,6 @@
   onMount(() => {
     if (!isTauri()) return;
     const poll = () => {
-      invoke<ReplayStatus>("get_status").then((v) => (live = v), () => {});
       invoke<string | null>("overload_status").then((v) => (overload = v), () => {});
       invoke<{ at: number; text: string } | null>("auto_change").then((v) => (autoChange = v && v.at > dismissedAt ? v : null), () => {});
     };
@@ -229,7 +237,7 @@
     const newest = feed.lib?.items[0];
     if (!feed.lib) return;
     // A vertical copy follows its clip: one card per save.
-    if (lastSeen !== undefined && newest && newest.path !== lastSeen && newest.kind === "video" && !isVertical(newest)) {
+    if (lastSeen !== undefined && newest && newest.path !== lastSeen && newest.kind === "video" && !newest.path.includes(" (vertical).")) {
       saved = newest;
       clearTimeout(hideSaved);
       hideSaved = setTimeout(() => (saved = null), 8000);
@@ -264,7 +272,7 @@
         <span class="sep"></span>
       {/if}
       <a class="replay-state {replayState}" href="#replay">
-        <span class="dot"></span>{{ on: "Replay on", off: "Replay off", failed: "Replay problem" }[replayState]}
+        <StatusDot state={({ on: "armed", off: "idle", failed: "problem" } as const)[replayState]} />{{ on: "Replay on", off: "Replay off", failed: "Replay problem" }[replayState]}
       </a>
     </div>
   </div>
@@ -274,7 +282,8 @@
       <Icon name="bolt" size={16} />
       <span class="grow">
         <strong>Update ready:</strong> Backsight {live.update}.
-        {#if installing}Downloading{percent !== null ? ` ${percent}%` : ""}… Backsight closes and opens again by itself.
+        {#if installing}Downloading{#if percent !== null}{" "}<CountUp value={percent} format={(n) => `${Math.round(n)}%`} />{/if}… Backsight closes and opens again by itself.
+          <ProgressBar value={percent} label="Downloading the update" width="min(320px, 100%)" />
         {:else if live.recording}Stop recording first to update.
         {:else}Takes a few seconds; the replay starts over.{/if}
         {#if installError}<br />{installError}{/if}
@@ -283,15 +292,17 @@
     </div>
   {/if}
 
-  <section class="hero">
+  <HighlightsReady pick={(path) => { pick.path = path; location.hash = "library"; }} />
+
+  <section class="hero" class:armed={replayState === "on"} class:recording={live?.recording && !live.recording_message && !live.recording_paused}>
     {#if live?.recording}
-      <div class="rec" class:problem={live.recording_message} role="status">
-        <span class="dot"></span>
+      <div class="rec" class:problem={live.recording_message} role="status" in:rise out:fadeQuick>
+        <StatusDot state={live.recording_message ? "warn" : live.recording_paused ? "idle" : "live"} size={8} />
         {#if live.recording_message}
           Recording stopped: {live.recording_message}
           {#if s.hotkeys["toggle-recording"]}Press <Kbd combo={s.hotkeys["toggle-recording"]} /> to finish.{:else}Recording has no key: give it one in <a href="#hotkeys">Hotkeys</a> to finish.{/if}
         {:else}
-          {live.recording_paused ? "Paused" : "Recording"} · {formatDuration(Math.floor(live.recording_seconds))}
+          {live.recording_paused ? "Paused" : "Recording"} · <CountUp value={Math.floor(live.recording_seconds)} step={1} format={(n) => formatDuration(Math.round(n))} />
         {/if}
       </div>
     {/if}
@@ -301,7 +312,7 @@
         {#if replayState === "on" && held === 0}
           <h1>Instant Replay is starting.</h1>
         {:else if replayState === "on"}
-          <h1>The last <span class="accent">{formatClock(held * 1000)}</span> is ready to save.</h1>
+          <h1>The last <span class="accent"><CountUp value={held} step={1} format={(n) => formatClock(Math.round(n) * 1000)} /></span> is ready to save.</h1>
         {:else if replayState === "failed"}
           <h1>Instant Replay has a problem.</h1>
         {:else}
@@ -477,12 +488,39 @@
     </div>
   {/if}
 
-  {#if latest.length}
+  {#if isTauri() && !feed.lib && !feed.failed}
+    <section class="latest" aria-busy="true">
+      <div class="latest-head"><h2>Latest captures</h2></div>
+      <div class="captures">
+        {#each { length: 5 } as _}<span class="thumb shimmer"></span>{/each}
+      </div>
+      <span class="sr-only" role="status">Loading your latest captures…</span>
+    </section>
+  {:else if feed.lib && !feed.lib.items.length}
+    <section class="first-run">
+      <span class="first-icon"><Icon name="replay" size={20} /></span>
+      <div class="grow">
+        <h2>Your first clip is one key away</h2>
+        {#if replayState === "off"}
+          <p class="dim">Turn on Instant Replay, play something, then {#if s.hotkeys["save-replay"]}press <Kbd combo={s.hotkeys["save-replay"]} />{:else}give Save clip a key on the Hotkeys page{/if} to keep the last {formatClock(length * 1000)}.</p>
+        {:else if s.hotkeys["save-replay"]}
+          <p class="dim">Play something, then press <Kbd combo={s.hotkeys["save-replay"]} />. Your clip shows up here.</p>
+        {:else}
+          <p class="dim">Give Save clip a key in Hotkeys, then press it while you play.</p>
+        {/if}
+      </div>
+      {#if replayState === "off"}
+        <button type="button" class="btn primary" onclick={() => (s.replay.enabled = true)}>Turn on Instant Replay</button>
+      {:else if !s.hotkeys["save-replay"]}
+        <a class="btn" href="#hotkeys">Open Hotkeys</a>
+      {/if}
+    </section>
+  {:else if latest.length}
     <section class="latest">
       <div class="latest-head"><h2>Latest captures</h2><a href="#library">Open Library →</a></div>
       <div class="captures">
-        {#each latest as item (item.path)}
-          <a class="capture" href="#library" title={item.name}>
+        {#each latest as item, i (item.path)}
+          <a class="capture" href="#library" title={item.name} style:--i={i}>
             <span class="thumb">
               <Icon name={item.kind === "video" ? "video" : "image"} size={18} />
               {#if item.thumbnail}
@@ -515,10 +553,10 @@
 </div>
 
 {#if savedCard}
-  <div class="saved-wrap" role="status"><a class="saved" href="#library">
+  <div class="saved-wrap" role="status"><a class="saved" href="#library" transition:rise={{ y: 12 }}>
     <span class="saved-thumb">{#if savedCard.thumbnail}<img src={thumbSrc(savedCard.thumbnail)} alt="" />{:else}<Icon name="video" size={18} />{/if}</span>
     <span class="saved-text">
-      <strong>Saved</strong>
+      <strong class="saved-title"><Tick size={13} />Saved</strong>
       <span class="faint small">
         {savedCard.duration_ms ? formatClock(savedCard.duration_ms) : ""}{shape !== "wide" ? " · vertical copy next" : ""}{s.audio.captions ? " · captions next" : ""}
       </span>
@@ -630,27 +668,6 @@
   .replay-state:hover {
     background: var(--bg-hover);
   }
-  .replay-state .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--text-faint);
-  }
-  .replay-state.on .dot {
-    background: var(--ok);
-    animation: pulse 2.4s ease-out infinite;
-  }
-  .replay-state.failed .dot {
-    background: var(--rec);
-  }
-  @keyframes pulse {
-    0% {
-      box-shadow: 0 0 0 0 rgb(52 211 153 / 0.45);
-    }
-    100% {
-      box-shadow: 0 0 0 7px rgb(52 211 153 / 0);
-    }
-  }
 
   .hero {
     display: flex;
@@ -661,6 +678,38 @@
     border: 1px solid #23252f;
     background: linear-gradient(180deg, #15161d, #101117);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 24px 60px rgb(0 0 0 / 0.35);
+    transition: border-color var(--dur-slow) var(--ease-out);
+  }
+  /* Instant Replay armed: the hero's edge and the glow under it light up (fades in once). */
+  .hero.armed {
+    border-color: rgb(163 149 255 / 0.22);
+  }
+  .hero::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow: 0 0 0 1px rgb(163 149 255 / 0.18), 0 0 48px rgb(124 92 255 / 0.12);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-slow) var(--ease-out);
+  }
+  .hero.armed::after {
+    opacity: 1;
+  }
+  /* Recording: the edge turns red and breathes slowly (opacity only). */
+  .hero.recording {
+    border-color: rgb(240 80 110 / 0.3);
+  }
+  .hero.recording::after {
+    opacity: 1;
+    box-shadow: 0 0 0 1px rgb(240 80 110 / 0.3), 0 0 48px rgb(240 80 110 / 0.14);
+    animation: breathe 2.4s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    50% {
+      opacity: 0.35;
+    }
   }
   /* The 1px accent line along the top edge. */
   .hero::before {
@@ -726,7 +775,7 @@
     font: 600 15.5px var(--font);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 32px var(--accent-glow);
     cursor: pointer;
-    transition: filter 0.15s;
+    transition: filter var(--dur-fast), transform var(--dur-fast) var(--ease-out), opacity var(--dur);
   }
   .save:hover:not(:disabled) {
     filter: brightness(1.08);
@@ -774,6 +823,11 @@
     border-radius: 2px;
     background: linear-gradient(90deg, rgb(255 255 255 / 0.04), var(--accent));
     transition: width 1s linear;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hero.recording::after {
+      animation: none !important;
+    }
   }
   .tick {
     position: absolute;
@@ -826,22 +880,9 @@
     color: #e8cf8a;
     font-weight: 500;
   }
-  .rec .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: currentColor;
-    animation: blink 1.2s ease-in-out infinite;
-  }
   @keyframes blink {
     50% {
       opacity: 0.3;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .rec .dot,
-    .replay-state.on .dot {
-      animation: none;
     }
   }
 
@@ -866,11 +907,22 @@
     text-align: left;
     text-decoration: none;
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s;
+    transition:
+      border-color var(--dur-fast),
+      background var(--dur-fast),
+      transform var(--dur) var(--ease-out),
+      box-shadow var(--dur) var(--ease-out);
   }
+  /* Tiles lift a little under the pointer and give a little when pressed. */
   .tile:hover {
     border-color: var(--border-strong);
     background: #14151c;
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lift);
+  }
+  .tile:active {
+    transform: var(--press);
+    transition-duration: var(--dur-fast);
   }
   .tile:focus-visible {
     outline: none;
@@ -995,6 +1047,34 @@
     min-width: 0;
     color: inherit;
     text-decoration: none;
+    animation: rise-in var(--dur-slow) var(--ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 40ms);
+  }
+  .first-run {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 18px 20px;
+    border-radius: var(--radius);
+    border: 1px dashed var(--border-strong);
+    animation: rise-in var(--dur-slow) var(--ease-out) backwards;
+  }
+  .first-run h2 {
+    margin-bottom: 4px;
+    font-size: 15px;
+  }
+  .first-run p {
+    font-size: 13px;
+  }
+  .first-icon {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .capture .small {
     overflow: hidden;
@@ -1023,8 +1103,12 @@
     height: 100%;
     object-fit: cover;
   }
+  .thumb {
+    transition: transform var(--dur) var(--ease-out), box-shadow var(--dur);
+  }
   .capture:hover .thumb {
-    box-shadow: inset 0 0 0 1px var(--border-strong);
+    box-shadow: inset 0 0 0 1px var(--border-strong), var(--shadow-lift);
+    transform: translateY(-2px);
   }
   .badge {
     position: absolute;
@@ -1083,7 +1167,11 @@
     box-shadow: 0 16px 48px rgb(0 0 0 / 0.55);
     color: inherit;
     text-decoration: none;
-    animation: rise 0.25s ease-out;
+  }
+  .saved-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
   .saved-thumb {
     width: 64px;
@@ -1104,16 +1192,5 @@
     display: grid;
     gap: 2px;
     font-size: 13px;
-  }
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(8px);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .saved {
-      animation: none;
-    }
   }
 </style>

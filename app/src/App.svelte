@@ -5,10 +5,14 @@
   import mark from "../../assets/brand/backsight-mark.svg";
   import Icon from "./lib/components/Icon.svelte";
   import ActionMenu from "./lib/components/ActionMenu.svelte";
-  import Term from "./lib/components/Term.svelte";
+  import Celebrate from "./lib/components/Celebrate.svelte";
+  import CountUp from "./lib/components/CountUp.svelte";
+  import StatusDot, { type DotState } from "./lib/components/StatusDot.svelte";
+  import Tick from "./lib/components/Tick.svelte";
   import SettingsProblem from "./lib/SettingsProblem.svelte";
   import { app, loadSettings, resetSection, scheduleSave, type ReplayStatus } from "./lib/settings.svelte";
   import { feed, markSeen, startFeed } from "./lib/feed.svelte";
+  import { live, startLive } from "./lib/live.svelte";
   import { formatBytes, newSince } from "./lib/library";
   import Audio from "./pages/Audio.svelte";
   import Diagnostics from "./pages/Diagnostics.svelte";
@@ -19,6 +23,7 @@
   import Replay from "./pages/Replay.svelte";
   import Screenshots from "./pages/Screenshots.svelte";
   import Setup from "./pages/Setup.svelte";
+  import Shorts from "./pages/Shorts.svelte";
   import Video from "./pages/Video.svelte";
 
   const pages = [
@@ -28,6 +33,7 @@
     { id: "audio", label: "Audio & captions", icon: "mic", subtitle: "What you hear, and what ends up in your clips.", component: Audio, section: "audio", group: "Capture" },
     { id: "screenshots", label: "Screenshots", icon: "camera", subtitle: "Grab a moment as a picture.", component: Screenshots, section: "screenshot", group: "Capture" },
     { id: "library", label: "Library", icon: "library", subtitle: "Everything you've saved, newest first.", component: Library, group: "Yours" },
+    { id: "shorts", label: "Shorts", icon: "bulb", subtitle: "Find the best moments of a long recording.", component: Shorts, section: "shorts", group: "Yours" },
     { id: "hotkeys", label: "Hotkeys", icon: "keyboard", subtitle: "Shortcuts that work even while you're in a game.", component: Hotkeys, section: "hotkeys", group: "Yours" },
     { id: "general", label: "General", icon: "sliders", subtitle: "Where files go and how Backsight starts.", component: General, section: "general", group: "Yours" },
     { id: "diagnostics", label: "Diagnostics", icon: "bolt", subtitle: "Live numbers that show how well Backsight is keeping up.", component: Diagnostics, group: "Yours" },
@@ -55,6 +61,21 @@
     saved: "All changes saved",
     error: "Couldn't save",
   };
+  const statusDot: Record<typeof app.status, DotState> = { preview: "idle", loading: "working", saving: "working", saved: "ok", error: "problem" };
+  // A save that just landed shows a tick for a moment.
+  let savedFlash = $state(false);
+  let lastStatus = app.status;
+  let unflash: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    if (app.status === "saved" && lastStatus === "saving") {
+      savedFlash = true;
+      clearTimeout(unflash);
+      unflash = setTimeout(() => (savedFlash = false), 1600);
+    } else if (app.status !== "saved") savedFlash = false;
+    lastStatus = app.status;
+  });
+  const recording = $derived(!!live.status?.recording);
+  const replayOn = $derived(live.status?.state === "on");
 
   let current = $state(location.hash.slice(1) || "home");
   const page = $derived(pages.find((p) => p.id === current) ?? pages[0]);
@@ -132,6 +153,7 @@
     addEventListener("hashchange", onHash);
     loadSettings();
     startFeed();
+    startLive();
     return () => removeEventListener("hashchange", onHash);
   });
 
@@ -155,6 +177,8 @@
         <a href={`#${p.id}`} class:active={p.id === page.id} aria-current={p.id === page.id ? "page" : undefined}>
           <Icon name={p.icon} size={17} />
           <span class="label">{p.label}</span>
+          {#if p.id === "home" && recording}<span class="nav-state" title="Recording"><StatusDot state="live" /><span class="sr-only">Recording</span></span>
+          {:else if p.id === "replay" && replayOn}<span class="nav-state" title="Instant Replay is on"><StatusDot state="armed" size={6} /><span class="sr-only">On</span></span>{/if}
           {#if p.id === "library" && fresh}<span class="badge" title="Saved since you last opened Library">{fresh} new</span>{/if}
         </a>
       {/each}
@@ -171,14 +195,14 @@
         onclick={(e) => showMenu(e.currentTarget)}>Backsight menu</button>
       {#if feed.space}
         <div class="space" class:low title={low ? "The drive that holds your clips is nearly full: a recording may stop. Delete old clips or pick another folder on the General page." : "Free space on the drive that holds your clips folder"}>
-          <span>Clips folder</span><span class="free">{low ? "Only " : ""}{formatBytes(feed.space[0])} free</span>
+          <span>Clips folder</span><span class="free">{low ? "Only " : ""}<CountUp value={feed.space[0]} format={(n) => formatBytes(Math.round(n))} /> free</span>
           <div class="bar" role="meter" aria-label="Clips drive used" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(used * 100)}>
-            <div style:width={`${Math.round(used * 100)}%`}></div>
+            <div style:transform={`scaleX(${used})`}></div>
           </div>
         </div>
       {/if}
       <span class="status" class:error={app.status === "error"} title={app.error} role="status">
-        <span class="status-dot"></span>{statusText[app.status]}
+        {#if savedFlash}<Tick size={12} />{:else}<StatusDot state={statusDot[app.status]} />{/if}{statusText[app.status]}
       </span>
     </div>
   </aside>
@@ -194,20 +218,13 @@
           {armed === page.id ? `Click again to reset ${page.label}` : "Reset to defaults"}
         </button>
       {/if}
-      {#if "section" in page}
-        <div class="mode" role="group" aria-label="Settings detail">
-          <Term id="advanced-mode">Detail</Term>
-          <div class="segmented">
-            <button type="button" aria-pressed={!app.advanced} onclick={() => (app.advanced = false)}>Simple</button>
-            <button type="button" aria-pressed={app.advanced} onclick={() => (app.advanced = true)}>Advanced</button>
-          </div>
-        </div>
-      {/if}
     </header>
     <div class="page">
       {#if menuFeedback}<div class="notice" role="status">{menuFeedback}</div>{/if}
       <SettingsProblem />
-      <page.component />
+      {#key page.id}
+        <div class="page-in"><page.component /></div>
+      {/key}
     </div>
   </main>
 </div>
@@ -219,6 +236,7 @@
 {#if setupVisible}
   <Setup />
 {/if}
+<Celebrate />
 
 <style>
   .app-menu { align-self: flex-start; margin-bottom: 8px; }
@@ -272,7 +290,10 @@
     text-decoration: none;
     font-size: 13.5px;
     font-weight: 500;
-    transition: background 0.15s, color 0.15s;
+    transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-fast) var(--ease-out);
+  }
+  nav a:active {
+    transform: var(--press);
   }
   nav a .label {
     flex: 1;
@@ -287,6 +308,7 @@
     font-weight: 600;
   }
   nav a.active::before {
+    animation: pop-in var(--dur) var(--ease-spring);
     content: "";
     position: absolute;
     left: 0;
@@ -345,6 +367,8 @@
     height: 3px;
     border-radius: 2px;
     background: var(--text-faint);
+    transform-origin: left;
+    transition: transform var(--dur-slow) var(--ease-out), background var(--dur);
   }
   .status {
     display: flex;
@@ -352,17 +376,20 @@
     gap: 8px;
     color: var(--text-dim);
   }
-  .status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--ok);
+  .status {
+    transition: color var(--dur);
   }
   .status.error {
     color: var(--rec);
   }
-  .status.error .status-dot {
-    background: var(--rec);
+  .nav-state {
+    display: grid;
+    place-items: center;
+    width: 14px;
+  }
+  /* Each page settles in: a short fade and a few pixels of rise. */
+  .page-in {
+    animation: rise-in var(--dur-slow) var(--ease-out) backwards;
   }
   main {
     display: flex;
@@ -397,6 +424,7 @@
     font: inherit;
     font-size: 13px;
     cursor: pointer;
+    transition: color var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast) var(--ease-out);
   }
   .reset:hover {
     color: var(--text);
@@ -405,38 +433,6 @@
   .reset.armed {
     color: var(--warn);
     border-color: var(--warn);
-  }
-  .mode {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    color: var(--text-dim);
-    font-size: 13px;
-  }
-  .segmented {
-    display: inline-flex;
-    padding: 3px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: var(--bg-input);
-  }
-  .segmented button {
-    padding: 6px 14px;
-    border: none;
-    border-radius: 7px;
-    background: transparent;
-    color: var(--text-dim);
-    font: 600 13px var(--font);
-    cursor: pointer;
-  }
-  .segmented button[aria-pressed="true"] {
-    background: var(--bg-hover);
-    color: var(--text);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
-  }
-  .segmented button:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 2px var(--focus);
   }
   .page {
     flex: 1;

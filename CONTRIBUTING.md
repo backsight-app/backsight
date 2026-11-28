@@ -6,6 +6,7 @@ Setup and commands are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets` and `cargo test --workspace` pass
 - `npm run build` in `app/` passes
+- New logic has a test ([testing.md](docs/architecture/testing.md)); new code that reads files or text from outside Backsight gets a fuzz target in `fuzz/`
 - New settings have a glossary entry written to [brand-and-voice.md](docs/design/brand-and-voice.md)
 - UI changes include an updated screenshot if they change what the README shows
 - Hard-to-reverse decisions have an [ADR](docs/adr/README.md)
@@ -23,4 +24,4 @@ If you add a dependency, run `scripts/third-party-notices.ps1` and commit the up
 
 ## Reporting bugs
 
-Use the bug report template. Include the Backsight version, Windows version, GPU and driver version, the encoder and container, and `%APPDATA%\Backsight\logs\backsight.log` if there is one.
+Use the bug report template. Include the Backsight version, Windows version, GPU and driver version, the encoder and container, and `%APPDATA%\Backsight\logs\backsight.log` if there is one (earlier runs are `backsight.old.log`, `backsight.old.2.log` and so on). After a crash or a stuck step, Home's **Report it** prepares the text for you, with your user name, PC name and file names removed.

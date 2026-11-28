@@ -29,11 +29,11 @@ Output: clips and recordings in `Videos\Backsight`, screenshots in `Pictures\Bac
 
 ## Updates
 
-Checked at start, hourly and when the window opens. Installed automatically shortly after start when no game is in front and nothing is recording; otherwise Home shows **Restart to update**. Manual check: General → Updates → **Check**. Settings, clips and screenshots are kept. See [privacy](privacy.md).
+Checked at start, hourly and when the window opens. Installed automatically shortly after start when no game is in front and nothing is recording; otherwise Home shows **Restart to update**. Manual check: General → Updates → **Check**. With **Get new versions early** on, new versions arrive about two days before everyone else. Settings, clips and screenshots are kept. See [privacy](privacy.md).
 
 ## Uninstall
 
-Windows Settings → Apps. Clips, screenshots, settings and logs are kept.
+Windows Settings → Apps. Clips, shorts, screenshots, settings and logs are kept. The AI helper's keys are removed from Windows Credential Manager; updates keep them.
 
 ## Known limits
 
@@ -43,4 +43,4 @@ Windows Settings → Apps. Clips, screenshots, settings and logs are kept.
 
 ## Problem reports
 
-Home → **Save a problem report**, or the Start menu entry **Backsight problem report** (works when Backsight hangs). The file is written to the desktop and never sent. The Windows user name is removed; settings and the names of foreground programs remain, so review it before attaching it to an [issue](https://github.com/backsight-app/backsight/issues). Security issues: [SECURITY.md](../SECURITY.md).
+Home → **Save a problem report**, or the Start menu entry **Backsight problem report** (works when Backsight hangs). The file is written to the desktop and never sent. After a crash or a stuck step, Home offers **Report it**, which shows the report and can open GitHub's issue form for you to post. The Windows user name is removed; settings and the names of foreground programs remain, so review it before attaching it to an [issue](https://github.com/backsight-app/backsight/issues). Security issues: [SECURITY.md](../SECURITY.md).

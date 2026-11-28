@@ -72,23 +72,24 @@ pub fn remux_to_mp4(input: &Path) -> Result<PathBuf> {
 /// "Convert to MP4 when done": remuxes `input` and keeps the MP4 only when it holds every stream
 /// and probes to the same length (within a second); otherwise removes it and says why. The MKV is
 /// always kept (Backsight never deletes a recording by itself). `reserved` is as in [`remux_to_mp4_report`].
+/// The checks run on the `.part`, so publishing the MP4 is the last step: a published one passed them.
 pub fn remux_checked(input: &Path, reserved: &mut dyn FnMut(&Path)) -> Result<PathBuf> {
-    let r = remux_to_mp4_report(input, reserved)?;
-    let length = |p: &Path| crate::media::probe(p).ok().and_then(|m| m.duration_ms);
-    let problem = if !r.skipped.is_empty() {
-        Some(format!("the MP4 would leave out: {}", r.skipped.join("; ")))
-    } else {
-        match (length(input), length(&r.path)) {
-            (Some(a), Some(b)) if a.abs_diff(b) <= 1000 => None,
-            (a, b) => Some(format!("the MP4's length ({b:?} ms) doesn't match the MKV ({a:?} ms)")),
+    let check = |part: &Path, skipped: &[String]| {
+        if skipped.is_empty() {
+            same_length(input, part)
+        } else {
+            Err(format!("the MP4 would leave out: {}", skipped.join("; ")))
         }
     };
-    match problem {
-        None => Ok(r.path),
-        Some(p) => {
-            let _ = fs::remove_file(&r.path); // our own bad output, never the recording
-            Err(p)
-        }
+    remux_with(input, reserved, &check).map(|r| r.path)
+}
+
+/// `mp4` probes to the same length as the MKV `input` (within a second).
+pub fn same_length(input: &Path, mp4: &Path) -> Result<()> {
+    let length = |p: &Path| crate::media::probe(p).ok().and_then(|m| m.duration_ms);
+    match (length(input), length(mp4)) {
+        (Some(a), Some(b)) if a.abs_diff(b) <= 1000 => Ok(()),
+        (a, b) => Err(format!("the MP4's length ({b:?} ms) doesn't match the MKV ({a:?} ms)")),
     }
 }
 
@@ -100,6 +101,16 @@ pub fn remux_checked(input: &Path, reserved: &mut dyn FnMut(&Path)) -> Result<Pa
 /// `reserved` is told the `.part`'s path once it is ours, so a caller can remove it later if this
 /// process is cut off mid-copy (quitting, shutdown).
 pub fn remux_to_mp4_report(input: &Path, reserved: &mut dyn FnMut(&Path)) -> Result<Remuxed> {
+    remux_with(input, reserved, &|_, _| Ok(()))
+}
+
+/// [`remux_to_mp4_report`], publishing only when `check` passes the finished `.part` and the
+/// streams it left out; otherwise the `.part` is removed and `check`'s error returned.
+fn remux_with(
+    input: &Path,
+    reserved: &mut dyn FnMut(&Path),
+    check: &dyn Fn(&Path, &[String]) -> Result<()>,
+) -> Result<Remuxed> {
     let stem = input.file_stem().and_then(|s| s.to_str()).ok_or("the recording has no usable file name")?;
     let dir = input.parent().unwrap_or(Path::new(""));
     // Reserves a name, so a `.part` someone else created at the same moment is never overwritten;
@@ -119,6 +130,7 @@ pub fn remux_to_mp4_report(input: &Path, reserved: &mut dyn FnMut(&Path)) -> Res
     let mut part = Part { path: part_path, keep: false };
     let options = BTreeMap::from([("movflags".to_string(), "+faststart".to_string())]);
     let copied = copy(input, &part.path, "mp4", &options, &[], false, None)?;
+    check(&part.path, &copied.skipped)?;
 
     // A name taken since `free_name` picked it gets the next free one; nothing is replaced.
     let path = crate::fsutil::publish(&part.path, &target)
@@ -285,4 +297,30 @@ fn io_failed(out: &AVFormatContextOutput) -> bool {
 /// `e`, marked [`CANT_WRITE`] when the drive failed.
 fn write_error(out: &AVFormatContextOutput, e: String) -> String {
     if io_failed(out) { format!("{CANT_WRITE}{e}") } else { e }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_check_leaves_no_mp4_and_no_part() {
+        let d = std::env::temp_dir().join(format!("backsight-remux-check-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let input = d.join("clip.webm");
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/media/vp9.webm");
+        fs::copy(fixture, &input).unwrap();
+        let mut told = None;
+        let e = remux_with(&input, &mut |p| told = Some(p.to_path_buf()), &|part, _| {
+            assert!(part.metadata().unwrap().len() > 0, "the check sees the finished copy");
+            Err("too short".into())
+        })
+        .unwrap_err();
+        assert_eq!(e, "too short");
+        assert!(told.is_some(), "the .part was reserved and copied");
+        let left: Vec<_> = fs::read_dir(&d).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(left, [input], "no MP4 and no .part");
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

@@ -237,7 +237,8 @@ fn gather() -> Vec<(String, String)> {
         return parts;
     };
     // The file as it is, so a settings file that doesn't parse shows up too.
-    let settings = backsight_config::Settings::default_path().ok().map(|p| read_all(&p, FILE_TAIL));
+    let settings =
+        backsight_config::Settings::default_path().ok().map(|p| without_ai_address(&read_all(&p, FILE_TAIL)));
     parts.push(("settings.toml".to_owned(), settings.unwrap_or_else(|| "not found".to_owned())));
 
     let logs = app_dir.join("logs");
@@ -284,6 +285,18 @@ fn read_all(path: &Path, max: u64) -> String {
     }
 }
 
+/// `settings.toml` text with the helper's address (`ai_address`) left out: one typed by hand could hold a
+/// key or a home server's name.
+fn without_ai_address(text: &str) -> String {
+    text.lines()
+        .map(|l| match l.split_once('=') {
+            Some((k, v)) if k.trim() == "ai_address" && v.trim() != "\"\"" => "ai_address = \"(left out)\"".to_owned(),
+            _ => l.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The finished text: a header, every part under its title, all scrubbed with `rules`.
 fn assemble(parts: &[(String, String)], rules: &Rules) -> String {
     let mut text = String::from(
@@ -298,6 +311,17 @@ fn assemble(parts: &[(String, String)], rules: &Rules) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ai_address_is_left_out_of_reports() {
+        let t = "[shorts]\nai_provider = \"ollama\"\nai_address = \"http://k:sk-1@nas.lan:11434\"\nai_model = \"\"";
+        let out = without_ai_address(t);
+        assert!(
+            !out.contains("sk-1") && out.contains("ai_address = \"(left out)\"") && out.contains("ollama"),
+            "{out}"
+        );
+        assert_eq!(without_ai_address("ai_address = \"\""), "ai_address = \"\"", "an empty one stays");
+    }
 
     #[test]
     fn the_report_names_no_user_pc_or_folder() {

@@ -31,8 +31,11 @@ fn make_clip(container_id: &str, audio_id: &str, seconds: u32) -> PathBuf {
     let aenc = c.audio_encoder(audio_id).unwrap();
     let mut audio = AudioSession::open(aenc, &resolve(&aenc.options, None), RATE, 2, gh).unwrap();
 
+    // Tests run in parallel and two may make the same kind of clip: a counter keeps names apart.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
-        "backsight-test-{}-{container_id}-{audio_id}.{}",
+        "backsight-test-{}-{n}-{container_id}-{audio_id}.{}",
         std::process::id(),
         container.ext
     ));

@@ -32,6 +32,15 @@ A file that can't be read or thumbnailed is remembered as such until it changes,
 
 A muted H.264 MP4 at up to 640×360, 30 fps, made of four 1.5-second snippets centred at 20, 40, 60 and 80% of the video (the whole video when it is 6 s or shorter). It is decoded in software, scaled with swscale and encoded with the catalog's x264 encoder (`VideoSession`) into the catalog's plain `mp4` container (`Muxer`, faststart), written to `.part` and renamed. One preview is made at a time. A 30 s 1080p60 clip takes about 1 s.
 
+## Shorts, highlights and repairs
+
+The UI adds a few things on top of the flat list (`app/src/pages/Library.svelte`, `app/src/lib/highlights.svelte.ts`):
+
+- A video's menu has **Find highlights** and **Make a short**; **More** has **Find highlights in a file…** for a video outside the folders ([shorts.md](../shorts.md)).
+- A file named like a short (`<title> (short).mp4`) gets a **Short** badge and **Copy title**, or **Copy title and description** when an AI helper wrote it. Shorts of videos outside the clips folder go to its `Shorts` subfolder, which the scan covers.
+- A phone-shaped video (taller than wide, or square) counts as vertical for the filters.
+- **Remove damaged originals** appears when crash recovery kept `.recovered.part` files ([ADR 0008](../adr/0008-interrupted-recording-files.md)); it moves them to the Recycle Bin after asking.
+
 ## Tauri side
 
 - `list_library` and `library_preview` are async commands that run the work on a blocking thread. `library_preview` only accepts paths inside the two folders.

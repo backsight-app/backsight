@@ -457,6 +457,26 @@
     "short": "Keep the wide clip and also get a tall one.",
     "eli5": "You get two files: the normal clip and a '(vertical)' copy of its middle. Uses a bit more disk space."
   },
+  "tall-shape": {
+    "term": "Phone clip shape",
+    "short": "How tall the phone copy of each clip is.",
+    "eli5": "Tall fits YouTube Shorts, TikTok and Reels. 4:5 and square fit Instagram and Facebook posts. Backsight cuts this shape out of the middle of the picture."
+  },
+  "tall-shape-9-16": {
+    "term": "Tall (9:16)",
+    "short": "Fills a phone screen: Shorts, TikTok, Reels.",
+    "eli5": "The usual shape for phone videos. The most is cut off at the sides."
+  },
+  "tall-shape-4-5": {
+    "term": "4:5",
+    "short": "A bit taller than square, for feed posts.",
+    "eli5": "Instagram and Facebook show this size in the feed. Less of the picture is cut off than with Tall."
+  },
+  "tall-shape-1-1": {
+    "term": "Square",
+    "short": "Square, fits almost everywhere.",
+    "eli5": "Works in every feed. Keeps the most of the middle of your screen."
+  },
   "replay-length": {
     "term": "Replay length",
     "short": "How far back a saved clip goes.",
@@ -552,12 +572,376 @@
     "pros": ["Total control while editing"],
     "cons": ["Most players and sites only play the first track", "MKV and MOV handle this best"]
   },
+  "find-highlights": {
+    "term": "Find highlights",
+    "short": "Finds the best moments in a long video.",
+    "eli5": "Backsight listens to the video on your PC and picks the moments where things get loud, where you shouted, and where you set a marker or saved a clip. You choose which ones to keep; nothing is saved or posted by itself."
+  },
+  "shorts-after-recording": {
+    "term": "Find highlights after each recording",
+    "short": "Looks for the best moments when you stop recording.",
+    "eli5": "When a recording ends, Backsight finds its highlights in the background, at low priority, and tells you when they're ready. It waits while you record or while your PC is busy."
+  },
+  "shorts-length": {
+    "term": "Highlight length",
+    "short": "How long each highlight is.",
+    "eli5": "Shorts, TikTok and Reels take up to about a minute or more; 30 seconds suits most moments. Each highlight ends a little after the big moment, so it doesn't stop too soon."
+  },
+  "shorts-without-ai": {
+    "term": "Works without AI",
+    "short": "Everything here runs on your PC, free.",
+    "eli5": "Finds loud moments, fights, shouting and your markers. Backsight never sends your video anywhere.",
+    "pros": [
+      "Finds loud moments, fights, shouting and your markers",
+      "Starts and ends on a full sentence (with captions on)",
+      "Titles from your first words",
+      "Trim, tall, square or 4:5, captions, make several at once"
+    ]
+  },
+  "shorts-separate-tracks": {
+    "term": "Tip: separate audio tracks",
+    "short": "Lets Backsight tell your voice from the game.",
+    "eli5": "With Separate audio tracks on (Audio page), your voice is kept apart from the game sound, so Backsight can find the moments you shouted even in a loud game."
+  },
+  "shorts-follow-action": {
+    "term": "Follow the action",
+    "short": "The crop glides to where things happen.",
+    "eli5": "A tall short shows only a slice of a wide video. With this on, Backsight first looks over the part you picked and smoothly moves that slice to where the picture changes most, like a fight at the side of the screen. When nothing moves, it stays in the middle."
+  },
+  "shorts-facecam": {
+    "term": "Webcam",
+    "short": "Puts your webcam on top of tall shorts.",
+    "eli5": "If your recordings show your webcam, draw a box around it once per game. Tall shorts then show the whole webcam on top and the game below, and the webcam never counts as action. Square and 4:5 shorts have no room to stack, so they show one part of the picture as usual."
+  },
+
+  "video-kind": {
+    "term": "What kind of video?",
+    "short": "Helps Backsight frame and pick the right moments.",
+    "eli5": "Tell Backsight what this video shows, and the tall crop and the AI helper treat it the right way. Talking and IRL videos keep faces in the picture even with Follow the action off. It is remembered for each game, so next time it is already set."
+  },
+  "video-kind-other": {
+    "term": "Other",
+    "short": "The crop follows whatever moves most.",
+    "eli5": "Backsight's usual way: the tall slice glides to where the picture changes most, and stays in the middle when nothing moves."
+  },
+  "video-kind-fps": {
+    "term": "First-person shooter",
+    "short": "Keeps your crosshair in the middle.",
+    "eli5": "In games like Valorant or Call of Duty the whole picture moves when you look around. The crop stays near the crosshair in the middle and only drifts a little, so it never chases the edges of the screen."
+  },
+  "video-kind-action": {
+    "term": "Third-person or action",
+    "short": "Follows the action, ignores the game's buttons and maps.",
+    "eli5": "The crop follows the fight, like the usual way. Parts of the screen that stay put the whole time, like health bars, maps and buttons, are left out, so they never pull the crop away."
+  },
+  "video-kind-strategy": {
+    "term": "Strategy or MOBA",
+    "short": "Follows the fights, ignores the game's buttons and maps.",
+    "eli5": "For games like League of Legends, Dota 2 or StarCraft. The crop follows where the fight is. The minimap and buttons that stay put are left out, so they never pull the crop away."
+  },
+  "video-kind-sports": {
+    "term": "Sports or racing",
+    "short": "Follows the play, ignores the scoreboard.",
+    "eli5": "For games like EA FC, Rocket League or racing games. The crop follows the play, and parts that stay put, like the score or the speed, are left out."
+  },
+  "video-kind-talking": {
+    "term": "Talking or podcast",
+    "short": "Keeps the person talking in the picture.",
+    "eli5": "Backsight looks for faces and keeps the biggest one that moves most in the tall crop, which is usually the one talking. Finding faces is built into Windows, so nothing is downloaded."
+  },
+  "video-kind-irl": {
+    "term": "IRL, challenge or vlog",
+    "short": "Keeps the people in the picture.",
+    "eli5": "For real-life videos, challenges and vlogs. Backsight looks for faces and keeps the main person in the tall crop as they move around. When no face is found, it follows the action instead."
+  },
+
+  "shorts-captions": {
+    "term": "Captions in shorts",
+    "short": "Puts the words said into the short's picture.",
+    "eli5": "Many people watch shorts with the sound off, so the words you say show at the bottom, and a short never starts or ends in the middle of a sentence. Until you switch it here, it follows Captions on the Audio page. Needs the captions download (Audio page)."
+  },
+  "shorts-title-on-screen": {
+    "term": "Title on screen",
+    "short": "Shows the title big at the top first.",
+    "eli5": "The first 3 seconds decide if people keep watching. With this on, each short shows its title in large white letters near the top for its first 3 seconds, so viewers know at once what it is about. You can change the title in the sheet first."
+  },
+  "shorts-caption-style": {
+    "term": "Caption style",
+    "short": "How the words look in your shorts.",
+    "eli5": "Pick how captions look in the picture. The previews show each style with a few words, lit up as they are said. It changes the shorts you make from now on."
+  },
+  "caption-style-bold": {
+    "term": "Bold",
+    "short": "Big bold words, the one said lights up.",
+    "eli5": "The TikTok look: large white capitals with a thick black edge, a little above the bottom. The word being said turns yellow, so eyes follow along."
+  },
+  "caption-style-word-box": {
+    "term": "Word box",
+    "short": "A coloured box jumps to each word said.",
+    "eli5": "White capitals with a thin black edge, and a purple box behind the word being said. Popular for talking clips."
+  },
+  "caption-style-subtitle": {
+    "term": "Subtitle bar",
+    "short": "Plain words on a dark see-through bar.",
+    "eli5": "Like subtitles on TV: normal letters on a dark bar near the bottom. Easy to read on any picture."
+  },
+  "caption-style-classic": {
+    "term": "Classic",
+    "short": "Smaller white words with a black edge.",
+    "eli5": "The quiet look: white letters with a thin black edge at the bottom. Covers the least of the picture."
+  },
+  "shorts-music-claims": {
+    "term": "Game music and copyright",
+    "short": "Game music can get a short claimed or muted.",
+    "eli5": "YouTube, TikTok and Instagram check videos for known songs, and game soundtracks count. A claimed short may be muted, show ads for the music's owner, or be blocked. Turn the game's music down in its settings while you record, or pick moments without it."
+  },
+
+  "shorts-ai": {
+    "term": "Extra with an AI helper",
+    "short": "Optional: smarter picks, titles and descriptions.",
+    "eli5": "AI is optional. A local AI keeps everything on your PC; an online one gets only the words said, never your video. Without AI, picks in videos that are only talking (like podcasts) are basic.",
+    "pros": [
+      "Also finds quiet moments where something good is said",
+      "Understands what's happening, not just how loud it is",
+      "Catchier titles and a description to paste",
+      "Picks explained in a sentence (\"You calmly clutch a 1v3\")"
+    ]
+  },
+  "shorts-ai-provider": {
+    "term": "AI helper",
+    "short": "Which AI reads the words said, if any.",
+    "eli5": "Off works fine. A program on this PC like Ollama keeps everything here and costs nothing. An online service needs your own key, may charge a few cents, and gets only the words said, never your video.",
+    "pros": ["Better picks and titles", "Finds good moments that aren't loud"],
+    "cons": ["Needs captions downloaded, to read what was said", "Online services may charge, and get the words said"]
+  },
+  "shorts-ai-model": {
+    "term": "Model",
+    "short": "Which of the service's AI models to use.",
+    "eli5": "The list comes from the service itself. Smaller models answer faster and cost less; on this PC they also use less memory."
+  },
+  "shorts-ai-address": {
+    "term": "Address",
+    "short": "Where the AI helper is. Usually leave it.",
+    "eli5": "Change it only to use Ollama or LM Studio on another PC at home, or a service at another address. Online addresses must start with https://."
+  },
+  "shorts-ai-key": {
+    "term": "Key",
+    "short": "Your own key from the service's site.",
+    "eli5": "Backsight keeps it in Windows Credential Manager on this PC, never in its settings file or logs. Forget key removes it; uninstalling Backsight does too."
+  },
+  "shorts-ai-test": {
+    "term": "Test",
+    "short": "Asks the AI helper a tiny made-up question.",
+    "eli5": "Checks the address, key and model with a short example about a made-up game. An online service may charge a tiny amount for it."
+  },
+  "shorts-ai-sent": {
+    "term": "See what's sent",
+    "short": "Shows exactly what the AI helper gets.",
+    "eli5": "The words said with their times, the game's name, your markers and Backsight's own picks. Never your video, your sound, file names or your Windows user name."
+  },
+  "shorts-ai-consent": {
+    "term": "Before you connect an AI helper",
+    "short": "What is sent, where, and what it may cost.",
+    "eli5": "Only the words said in the video with their times, the game's name, your markers and Backsight's own picks. Never your video, sound, file names or Windows user name. With separate audio tracks on, only your microphone's words, as the game sound can hold friends' voices."
+  },
+  "shorts-ai-status": {
+    "term": "Status",
+    "short": "Whether the AI helper is ready, and what to do.",
+    "eli5": "Backsight checks by itself: every few seconds for a helper on this PC while this page is open, and right after you save a key for an online one. Green means ready."
+  },
+  "shorts-ai-start": {
+    "term": "Start",
+    "short": "Starts the AI program installed on this PC.",
+    "eli5": "Backsight starts Ollama or LM Studio the way the Start menu does. It never installs anything: if one isn't on this PC, it shows where to get it."
+  },
+  "ai-fit-fast": {
+    "term": "Fits your graphics card",
+    "short": "All of the model runs on the graphics card.",
+    "eli5": "A model answers fastest when all of it fits in the graphics card's own memory, with a tenth left free for Windows and your game. Backsight works this out from the model's size before loading it."
+  },
+  "ai-fit-snug": {
+    "term": "Fits, but leaves little room",
+    "short": "Fits the card, with little left for games.",
+    "eli5": "All of the model fits in the graphics card's memory, but less than a tenth is left for Windows and your game. It answers fast, but a game running at the same time may stutter."
+  },
+  "ai-fit-slower": {
+    "term": "Partly fits",
+    "short": "The part that doesn't fit runs slower.",
+    "eli5": "What doesn't fit in the graphics card's memory runs on the processor, several times slower. A smaller model, or the memory-saving settings, can make it fit."
+  },
+  "ai-fit-too-big": {
+    "term": "Too big for this PC",
+    "short": "Needs more memory than this PC has free.",
+    "eli5": "The model needs more than the graphics card and the PC's free memory together. Pick a smaller one."
+  },
+  "ai-model-quick": {
+    "term": "Quicker, simpler picks",
+    "short": "A small model: fast, finds fewer moments.",
+    "eli5": "On a test laptop a small model (qwen3:4b) read a 10-minute video in 40 seconds but found 1 moment. Good when your PC is slow or busy."
+  },
+  "ai-model-smart": {
+    "term": "Slower, smarter picks",
+    "short": "A big model: slower, finds more good moments.",
+    "eli5": "On the same laptop and video a bigger model (qwen3:8b) took 4 minutes and found 10 moments. Best when it fits your graphics card."
+  },
+  "ai-memory-saving": {
+    "term": "Ollama's memory saving",
+    "short": "Helps bigger models fit your graphics card.",
+    "eli5": "Switches on two of Ollama's own settings, so the words a model keeps in mind take about half the memory. Its picks stay about the same. Backsight asks first and can undo it."
+  },
+  "ai-model-best": {
+    "term": "Best available",
+    "short": "The smartest model that fits this PC.",
+    "eli5": "Backsight picks the smartest model that fits your graphics card. If none fits, it picks the one that fits best, and says so after a search."
+  },
+  "shorts-ai-download": {
+    "term": "Download a model",
+    "short": "Gets an AI model through the helper itself.",
+    "eli5": "Backsight asks Ollama or LM Studio to download a model it suggests from their own servers, as if you did it in their app. It takes a few gigabytes. You can stop it."
+  },
+  "ai-provider-off": {
+    "term": "Off",
+    "short": "No AI. Backsight's own picks only.",
+    "eli5": "Everything stays on your PC and costs nothing. Picks come from the sound and your markers."
+  },
+  "ai-provider-ollama": {
+    "term": "Ollama (on this PC)",
+    "short": "A free program that runs AI models here.",
+    "eli5": "Install Ollama; Backsight can start it and download a model for you, and nothing leaves your PC. The first answer can take a minute while the model loads. A graphics card with 8 GB or more makes it quick."
+  },
+  "ai-provider-lmstudio": {
+    "term": "LM Studio (on this PC)",
+    "short": "A free app that runs AI models here.",
+    "eli5": "Install LM Studio; Backsight can start its server and download a model for you, and nothing leaves your PC. The first answer can take a minute while the model loads."
+  },
+  "ai-provider-openai": {
+    "term": "OpenAI",
+    "short": "Online, with your own key. Charges per use.",
+    "eli5": "Make a key on OpenAI's site and paste it here. Each video usually costs a few cents."
+  },
+  "ai-provider-anthropic": {
+    "term": "Anthropic",
+    "short": "Online, with your own key. Charges per use.",
+    "eli5": "Make a key on Anthropic's site and paste it here. Each video usually costs a few cents."
+  },
+  "ai-provider-gemini": {
+    "term": "Google Gemini",
+    "short": "Online, with your own key. Has a free plan.",
+    "eli5": "Make a key in Google AI Studio and paste it here. On the free plan, Google may use what you send."
+  },
+  "ai-provider-openrouter": {
+    "term": "OpenRouter",
+    "short": "Online, many models with one key.",
+    "eli5": "One key reaches many AI services. What happens to the words depends on the model you pick."
+  },
+  "ai-provider-groq": {
+    "term": "Groq",
+    "short": "Online, very fast, with your own key.",
+    "eli5": "Make a key on Groq's site and paste it here. It answers quickly. The free tier has daily limits; paid use usually costs a cent or two per video."
+  },
+  "ai-provider-mistral": {
+    "term": "Mistral",
+    "short": "Online, with your own key.",
+    "eli5": "Make a key on Mistral's site and paste it here. Its free plan has limits; paid use usually costs a few cents per video."
+  },
+  "ai-provider-deepseek": {
+    "term": "DeepSeek",
+    "short": "Online, low cost, stored in China.",
+    "eli5": "Make a key on DeepSeek's site and paste it here. What you send is stored in China."
+  },
+
   "captions": {
     "term": "Captions",
     "short": "Write out what you say in each clip.",
     "eli5": "After a clip is saved, Backsight listens to it right here on your PC and writes your words into a .srt file next to the clip; nothing is sent anywhere. Video players like VLC and sites like YouTube show that file as subtitles. Vertical clips get the words written right into the picture, ready for TikTok and Shorts.",
     "pros": ["Viewers can follow with the sound off", "Works offline after a one-time download of about 61 MB"],
     "cons": ["Turn on Separate audio tracks, or voices in the game may be written out too", "Takes a little while after each save"]
+  },
+
+  "captions-language": {
+    "term": "Spoken language",
+    "short": "The language you speak in your clips.",
+    "eli5": "Captions, shorts, titles and highlights all start by reading what was said. Leave this on Detect by itself and Backsight guesses; pick a language if it guesses wrong, which can happen on short or noisy clips."
+  },
+  "captions-better": {
+    "term": "Better captions",
+    "short": "Gets more words right, about three times slower.",
+    "eli5": "A bigger listening model that hears names and fast talk better. Once downloaded, Backsight uses it for captions, shorts and titles. Finding highlights keeps the fast one, so it stays quick."
+  },
+  "captions-best": {
+    "term": "Best captions for shorts",
+    "short": "The most accurate captions, for shorts only.",
+    "eli5": "The biggest listening model, a little better again but very slow: a one-minute short can take 5 minutes or more to caption, while it shows 0 %. Backsight uses it only for the captions burned into shorts."
+  },
+  "captions-language-auto": {
+    "term": "Detect by itself",
+    "short": "Backsight works out the language.",
+    "eli5": "Backsight listens to the start and guesses the language. On short or noisy clips it can guess wrong, and the words come out strange. If that happens, pick your language instead."
+  },
+  "captions-language-en": {
+    "term": "English",
+    "short": "Everything said is read as English.",
+    "eli5": "Backsight reads every word as English, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-es": {
+    "term": "Spanish",
+    "short": "Everything said is read as Spanish.",
+    "eli5": "Backsight reads every word as Spanish, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-fr": {
+    "term": "French",
+    "short": "Everything said is read as French.",
+    "eli5": "Backsight reads every word as French, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-de": {
+    "term": "German",
+    "short": "Everything said is read as German.",
+    "eli5": "Backsight reads every word as German, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-it": {
+    "term": "Italian",
+    "short": "Everything said is read as Italian.",
+    "eli5": "Backsight reads every word as Italian, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-pt": {
+    "term": "Portuguese",
+    "short": "Everything said is read as Portuguese.",
+    "eli5": "Backsight reads every word as Portuguese, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-nl": {
+    "term": "Dutch",
+    "short": "Everything said is read as Dutch.",
+    "eli5": "Backsight reads every word as Dutch, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-pl": {
+    "term": "Polish",
+    "short": "Everything said is read as Polish.",
+    "eli5": "Backsight reads every word as Polish, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-ru": {
+    "term": "Russian",
+    "short": "Everything said is read as Russian.",
+    "eli5": "Backsight reads every word as Russian, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-tr": {
+    "term": "Turkish",
+    "short": "Everything said is read as Turkish.",
+    "eli5": "Backsight reads every word as Turkish, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-ja": {
+    "term": "Japanese",
+    "short": "Everything said is read as Japanese.",
+    "eli5": "Backsight reads every word as Japanese, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-ko": {
+    "term": "Korean",
+    "short": "Everything said is read as Korean.",
+    "eli5": "Backsight reads every word as Korean, so short or noisy clips can't be mistaken for another language."
+  },
+  "captions-language-zh": {
+    "term": "Chinese",
+    "short": "Everything said is read as Chinese.",
+    "eli5": "Backsight reads every word as Chinese, so short or noisy clips can't be mistaken for another language."
   },
 
   "screenshot-format": {
@@ -691,11 +1075,6 @@
     "term": "Where they appear",
     "short": "Drag the dot and pop-ups anywhere.",
     "eli5": "Press Move, then drag the sample dot and pop-up wherever you like on your screen. Press Done to keep that spot. Back to corner puts them top right again."
-  },
-  "advanced-mode": {
-    "term": "Advanced settings",
-    "short": "Show every knob.",
-    "eli5": "Simple mode shows the handful of settings most people need. Advanced reveals everything else. Every setting still has an explanation, so feel free to explore."
   },
   "updates": {
     "term": "Updates",

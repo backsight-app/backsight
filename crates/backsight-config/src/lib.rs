@@ -35,6 +35,70 @@ pub struct Settings {
     /// Missing from files written before setup existed: then setup shows once.
     #[serde(default = "default_setup")]
     pub setup: Setup,
+    /// Finding highlights (ADR 0018). Missing from older files: then the defaults. No version
+    /// bump: an older Backsight just ignores it.
+    #[serde(default = "default_shorts")]
+    pub shorts: Shorts,
+}
+
+/// Finding highlights for shorts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shorts {
+    /// Find highlights by itself after each recording.
+    pub after_recording: bool,
+    /// How long each highlight is, in seconds (`limits.shortLength` in `content/encoders.json`).
+    pub length_s: u32,
+    // The optional AI helper (ADR 0020). Missing from older files: the defaults. The key is never
+    // a setting (Windows Credential Manager holds it).
+    /// A service id from `content/ai-providers.json`, or `"off"`.
+    #[serde(default = "default_ai_provider")]
+    pub ai_provider: String,
+    /// The model to ask; empty: the first one the service offers.
+    #[serde(default = "default_ai_text")]
+    pub ai_model: String,
+    /// Another address for the service; empty: its own.
+    #[serde(default = "default_ai_text")]
+    pub ai_address: String,
+    /// Shorts' crop follows the action (ADR 0021). Missing from older files: the default.
+    #[serde(default = "default_follow_action")]
+    pub follow_action: bool,
+    /// Captions in the picture of shorts; `None` (missing, as in older files and the defaults):
+    /// whatever Audio's Captions says ([`Settings::shorts_captions`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captions: Option<bool>,
+    /// Each short shows its title large at the top for its first 3 seconds. Missing from older
+    /// files: the default (off).
+    #[serde(default = "default_title_on_screen")]
+    pub title_on_screen: bool,
+    /// How captions look in shorts: a `captionStyles` value in `content/encoders.json`. Missing from
+    /// older files: the default.
+    #[serde(default = "default_caption_style")]
+    pub caption_style: String,
+}
+
+fn default_title_on_screen() -> bool {
+    default_shorts().title_on_screen
+}
+
+fn default_caption_style() -> String {
+    default_shorts().caption_style
+}
+
+fn default_ai_provider() -> String {
+    default_shorts().ai_provider
+}
+
+fn default_ai_text() -> String {
+    String::new()
+}
+
+fn default_follow_action() -> bool {
+    default_shorts().follow_action
+}
+
+fn default_shorts() -> Shorts {
+    let defaults: serde_json::Value = serde_json::from_str(DEFAULTS_JSON).expect("valid JSON");
+    serde_json::from_value(defaults["shorts"].clone()).expect("a shorts block in content/default-settings.json")
 }
 
 /// First-run setup (the encoder check and the NVIDIA overlay hotkey check).
@@ -159,6 +223,11 @@ fn default_clip_shape() -> String {
     defaults["replay"]["clip_shape"].as_str().expect("a clip shape default in content/default-settings.json").to_owned()
 }
 
+fn default_tall_shape() -> String {
+    let defaults: serde_json::Value = serde_json::from_str(DEFAULTS_JSON).expect("valid JSON");
+    defaults["replay"]["tall_shape"].as_str().expect("a tall shape default in content/default-settings.json").to_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Replay {
     pub enabled: bool,
@@ -167,6 +236,10 @@ pub struct Replay {
     /// Missing from older files (then the default); anything unknown means wide.
     #[serde(default = "default_clip_shape")]
     pub clip_shape: String,
+    /// `"9:16"`, `"4:5"` or `"1:1"`: the shape of those vertical clips. Missing from older files
+    /// (then the default); anything unknown means 9:16.
+    #[serde(default = "default_tall_shape")]
+    pub tall_shape: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -181,12 +254,25 @@ pub struct Audio {
     /// Write captions next to each saved clip (ADR 0016). Missing from older files (then the default).
     #[serde(default = "default_audio_captions")]
     pub captions: bool,
+    /// The language people speak, as a Whisper code (`en`, `de`…), or `auto` to detect it. Every
+    /// time Backsight reads words (captions, shorts, titles, highlights) uses it. Missing from
+    /// older files (then `auto`).
+    #[serde(default = "default_captions_language")]
+    pub captions_language: String,
     pub encoder_options: BTreeMap<String, EncoderOptions>,
 }
 
 fn default_audio_captions() -> bool {
     let defaults: serde_json::Value = serde_json::from_str(DEFAULTS_JSON).expect("valid JSON");
     defaults["audio"]["captions"].as_bool().expect("an audio captions default in content/default-settings.json")
+}
+
+fn default_captions_language() -> String {
+    let defaults: serde_json::Value = serde_json::from_str(DEFAULTS_JSON).expect("valid JSON");
+    defaults["audio"]["captions_language"]
+        .as_str()
+        .expect("a captions language default in content/default-settings.json")
+        .to_owned()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -261,6 +347,11 @@ impl General {
 }
 
 impl Settings {
+    /// Whether shorts get captions: the Shorts page's switch once set, else Audio's Captions.
+    pub fn shorts_captions(&self) -> bool {
+        self.shorts.captions.unwrap_or(self.audio.captions)
+    }
+
     /// `%APPDATA%\Backsight\config\settings.toml`.
     pub fn default_path() -> Result<PathBuf, SettingsError> {
         directories::ProjectDirs::from("", "", "Backsight")
@@ -460,18 +551,60 @@ mod tests {
         text = text.replace("name_after_game = true\n", "").replace("folder_per_game = false\n", "");
         text = text.replace("capture_target = \"monitor\"\n", "").replace("capture_monitor = \"\"\n", "");
         text = text.replace("clip_shape = \"wide\"\n", "").replace("early_updates = false\n", "");
+        text = text.replace("tall_shape = \"9:16\"\n", "").replace("captions_language = \"auto\"\n", "");
         assert!(!text.contains("sounds") && !text.contains("_game") && !text.contains("capture_target"), "{text}");
         assert!(!text.contains("clip_shape") && !text.contains("early_updates"), "{text}");
+        assert!(!text.contains("tall_shape") && !text.contains("captions_language"), "{text}");
+        let text = text.split("[shorts]").next().unwrap().to_owned();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
         let loaded = Settings::load_from(&path).unwrap();
         assert!(!loaded.video.hdr && !loaded.audio.captions);
+        assert_eq!(loaded.audio.captions_language, "auto");
         assert!(loaded.general.sounds && loaded.general.recording_indicator, "defaults filled in");
         assert_eq!(loaded.general.popup_position, None, "no saved spot: the corner");
         assert!(loaded.general.name_after_game && !loaded.general.folder_per_game, "file naming defaults");
         assert!(!loaded.general.early_updates, "early updates are opt-in");
         assert_eq!((loaded.video.capture_target.as_str(), loaded.video.capture_monitor.as_str()), ("monitor", ""));
         assert_eq!(loaded, Settings::default(), "every missing field takes its default");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn shorts_captions_follow_audio_until_set() {
+        let mut s = Settings::default();
+        assert_eq!(s.shorts.captions, None);
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(!text.split("[shorts]").nth(1).unwrap().contains("captions"), "unset is left out of the file");
+        s.audio.captions = true;
+        assert!(s.shorts_captions());
+        s.shorts.captions = Some(false);
+        assert!(!s.shorts_captions());
+        let back: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert_eq!(back.shorts.captions, Some(false));
+    }
+
+    #[test]
+    fn the_title_on_screen_is_off_until_switched_on_and_old_files_load() {
+        let mut s = Settings::default();
+        assert!(!s.shorts.title_on_screen);
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(text.contains("title_on_screen = false"), "{text}");
+        let old: Settings = toml::from_str(&text.replace("title_on_screen = false\n", "")).unwrap();
+        assert_eq!(old, s, "a shorts block from before it loads with it off");
+        s.shorts.title_on_screen = true;
+        let back: Settings = toml::from_str(&toml::to_string_pretty(&s).unwrap()).unwrap();
+        assert!(back.shorts.title_on_screen);
+    }
+
+    #[test]
+    fn a_shorts_section_from_before_following_loads_with_following_on() {
+        let path = temp_path("old-shorts");
+        let text = toml::to_string_pretty(&Settings::default()).unwrap().replace("follow_action = true\n", "");
+        assert!(text.contains("[shorts]") && !text.contains("follow_action"), "{text}");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        assert!(Settings::load_from(&path).unwrap().shorts.follow_action);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -484,6 +617,23 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
         assert!(!Settings::load_from(&path).unwrap().setup.done);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_shorts_block_from_before_the_ai_helper_loads_with_it_off() {
+        let path = temp_path("old-shorts-ai");
+        let text = toml::to_string_pretty(&Settings::default()).unwrap();
+        let text: String = text.lines().filter(|l| !l.starts_with("ai_")).map(|l| format!("{l}\n")).collect();
+        assert!(text.contains("[shorts]") && !text.contains("ai_provider"), "{text}");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        let s = Settings::load_from(&path).unwrap();
+        assert_eq!(
+            (s.shorts.ai_provider.as_str(), s.shorts.ai_model.as_str(), s.shorts.ai_address.as_str()),
+            ("off", "", "")
+        );
+        assert_eq!(s.version, SCHEMA_VERSION, "no version bump for the new fields");
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -565,6 +715,8 @@ mod tests {
         let path = temp_path("roundtrip");
         let mut s = Settings::default();
         s.replay.length_seconds = 300;
+        assert_eq!(s.audio.captions_language, "auto");
+        s.audio.captions_language = "de".into();
         s.video
             .encoder_options
             .entry("nvenc-h264".into())

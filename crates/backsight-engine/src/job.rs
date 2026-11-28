@@ -1,4 +1,4 @@
-//! A Windows job object that kills the encoder-test processes when Backsight exits, however it
+//! A Windows job object that kills Backsight's helper processes (encoder tests, captions, highlights, shorts, titles) when Backsight exits, however it
 //! exits. Platform edge: the only place that calls the job-object API.
 
 use std::{ffi::c_void, os::windows::io::AsRawHandle, process::Child, sync::OnceLock};
@@ -47,14 +47,14 @@ fn create() -> Option<Job> {
 /// isn't in the job only costs a stray process when Backsight is killed while it runs.
 pub fn kill_on_exit(child: &Child) -> bool {
     let Some(job) = JOB.get_or_init(create) else {
-        tracing::warn!("couldn't make the job that ends test processes with Backsight");
+        tracing::warn!("couldn't make the job that ends helper processes with Backsight");
         return false;
     };
     // SAFETY: both handles are valid: the job lives for the whole process and `child` owns its
     // process handle for the duration of the call.
     let result = unsafe { AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) };
     if let Err(e) = &result {
-        tracing::warn!("couldn't put a test process in the job: {e}");
+        tracing::warn!("couldn't put a helper process in the job: {e}");
     }
     result.is_ok()
 }

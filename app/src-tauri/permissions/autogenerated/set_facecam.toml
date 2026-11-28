@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-facecam"
+description = "Enables the set_facecam command without any pre-configured scope."
+commands.allow = ["set_facecam"]
+
+[[permission]]
+identifier = "deny-set-facecam"
+description = "Denies the set_facecam command without any pre-configured scope."
+commands.deny = ["set_facecam"]

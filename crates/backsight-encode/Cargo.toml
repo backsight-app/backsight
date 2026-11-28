@@ -16,6 +16,10 @@ toml.workspace = true
 rsmpeg.workspace = true
 tracing.workspace = true
 windows = { workspace = true, features = [
+    "Foundation",
+    "Graphics_Imaging",
+    "Media_FaceAnalysis",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
@@ -28,6 +32,8 @@ windows = { workspace = true, features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
 ] }
+# Points for Direct2D text layouts (`windows` uses it, not re-exported).
+windows-numerics = "0.3"
 
 [dev-dependencies]
 tempfile = "3"

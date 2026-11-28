@@ -16,6 +16,7 @@ backsight-captions.workspace = true
 backsight-config.workspace = true
 backsight-encode.workspace = true
 backsight-engine.workspace = true
+backsight-ai.workspace = true
 directories.workspace = true
 tauri.workspace = true
 tauri-plugin-single-instance.workspace = true

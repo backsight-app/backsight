@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-video-still"
+description = "Enables the video_still command without any pre-configured scope."
+commands.allow = ["video_still"]
+
+[[permission]]
+identifier = "deny-video-still"
+description = "Denies the video_still command without any pre-configured scope."
+commands.deny = ["video_still"]

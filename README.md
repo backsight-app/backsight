@@ -27,9 +27,13 @@ Backsight is a Windows application for instant replay, screen recording, and scr
 - Save recent gameplay from a configurable replay buffer or record sessions with pause, split, and chapter markers.
 - Capture a monitor, game window, or screen region; save screenshots in PNG, JPEG, WebP, or JPEG XR formats.
 - Use supported NVIDIA, AMD, or Intel hardware encoders, or software encoders through FFmpeg.
-- Capture HDR video and create vertical clips with optional on-device captions.
-- Configure global hotkeys, audio tracks, microphone controls, and per-game capture settings.
+- Capture HDR video, and save vertical clips (9:16, 4:5 or square) with optional on-device captions in the language you speak.
+- Configure global hotkeys, audio tracks, microphone controls, and per-game capture settings. Backsight finds about 50 other overlay, chat and recording apps, tells you when one uses the same keys, and offers free ones.
 - Browse recordings in the built-in library, with thumbnails, previews, and filters.
+- Stays smooth by itself: setup tests how fast your PC records, and when clips stutter Backsight picks a lighter setting at a safe moment and tells you on Home.
+- Find highlights in long videos from their sound and markers, and make shorts for YouTube Shorts, Instagram Reels and TikTok, with word-by-word caption styles, a title on screen, and framing that follows the action, keeps a shooter's crosshair in view, leaves the game's HUD out or follows faces in talking and IRL videos.
+- Optionally connect an AI helper (a model on your PC through Ollama or LM Studio, or an online service with your own key) for better picks, titles and descriptions. It gets only the words said. For a model on your PC, Backsight says how well each one fits your graphics card and picks the best one that does; **Test** measures it on your PC. Finding highlights shows each step live, with the time left, and never waits forever.
+- Updates install themselves, signed and checked; **Get new versions early** gets them about two days sooner. After a crash, Home offers a ready-made bug report that you choose whether to post.
 
 ## Screenshots
 
@@ -47,6 +51,7 @@ Backsight is a Windows application for instant replay, screen recording, and scr
 - WebView2. Windows 11 includes it; the installer installs it if needed.
 - A compatible GPU for hardware encoding. CPU encoding is also available. AMD support is available but has not yet been verified.
 - AVX2-capable CPU for on-device captions.
+- Optional AI helper: a model on your PC needs Ollama or LM Studio (installed by you) and works best with a graphics card with plenty of memory; an online service needs your own key.
 
 ## Install
 
@@ -68,8 +73,12 @@ The [documentation index](docs/README.md) links to user guides, privacy informat
 
 Backsight is licensed under [GPL-3.0-or-later](LICENSE). The bundled FFmpeg build is GPL-licensed; its corresponding source is published in the [FFmpeg release](https://github.com/backsight-app/backsight/releases/tag/ffmpeg-8.1.3-slim-r1). See [ADR 0005](docs/adr/0005-license-gpl.md) for the licensing decision.
 
-Backsight uses Rust, Tauri, Svelte, FFmpeg, whisper.cpp, and other open-source components. Their licenses and required notices are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), also available in the app. NVIDIA, GeForce, AMD, Radeon, Intel, Discord, Steam, OBS, and Xbox are trademarks of their respective owners. Backsight is not affiliated with or endorsed by those companies or any game publisher.
+Backsight uses Rust, Tauri, Svelte, FFmpeg (with x264, x265, SVT-AV1 and other libraries), whisper.cpp and whisper-rs, Floating UI, the Inter and Sora fonts (SIL Open Font License), and other open-source components. Their licenses and required notices are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), also available in the app. Captions use OpenAI's Whisper models (base, small and large-v3-turbo, in whisper.cpp's format) and Silero VAD (both MIT), downloaded only when you ask for captions. Faces in shorts are found by the face detector built into Windows. The optional AI helper talks to programs and services you choose (Ollama, LM Studio or an online service); none of them is bundled. The shorts idea was inspired by [AI YouTube Shorts Generator](https://github.com/SamurAIGPT/AI-Youtube-Shorts-Generator) (MIT, no code shared).
+
+All product, service, company and game names (among them NVIDIA, AMD, Intel, Microsoft, Windows, Discord, Steam, OBS, Xbox, YouTube, TikTok, Instagram, OpenAI, Anthropic, Google, Ollama, LM Studio, OpenRouter, Groq, Mistral and DeepSeek) are trademarks of their respective owners. Backsight is not affiliated with or endorsed by any of them or any game publisher.
+
+Some formats Backsight can write (H.264, HEVC, AAC) may be covered by patents in some countries. Backsight is free software and grants no patent license; check local law before commercial use.
 
 ## Privacy
 
-Backsight has no account, analytics, or telemetry. Network access is used for update checks and the optional captions-model download. Problem reports are stored locally and are not sent automatically. Read the [privacy statement](docs/privacy.md).
+Backsight has no account, analytics, or telemetry. Network access is used for update checks, the optional captions-model downloads, and the optional AI helper for highlights (off by default; it sends only the words said, never video or sound, to the service you pick). Highlights, shorts and face finding run on your PC. Problem and crash reports are stored locally and are shared only if you post them yourself. Read the [privacy statement](docs/privacy.md).

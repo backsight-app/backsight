@@ -171,6 +171,10 @@ pub fn unfinished_conversions(folder: &Path) -> Vec<PathBuf> {
 pub fn finish_conversion(mkv: &Path) -> Result<PathBuf, String> {
     let _watch = Watch::start(Step::Convert { bytes: fs::metadata(mkv).map_or(0, |m| m.len()) });
     let mark = conversion_mark(mkv);
+    if let Some(mp4) = published_conversion(mkv, &mark) {
+        let _ = fs::remove_file(&mark);
+        return Ok(mp4);
+    }
     remove_cut_off_conversion(mkv, &mark);
     let converted = remux::remux_checked(mkv, &mut |part| {
         let _ = fs::write(&mark, part.to_string_lossy().as_bytes());
@@ -188,6 +192,18 @@ pub fn drop_conversion(mkv: &Path) {
     let mark = conversion_mark(mkv);
     remove_cut_off_conversion(mkv, &mark);
     let _ = fs::remove_file(&mark);
+}
+
+/// The MP4 of an attempt cut off after publishing it but before removing `mark`: the `.part` the
+/// mark names is gone and the MP4 of that name is there, as long as the MKV. Converting again
+/// would only make a second copy, `<stem> (2).mp4`.
+// shortcut: assumes the MP4 got the `.part`'s name; if publishing took "X (2).mp4" (a name taken in
+// that instant, rare) and was then cut off, the next start converts again; record the published name in the mark if seen.
+fn published_conversion(mkv: &Path, mark: &Path) -> Option<PathBuf> {
+    let part = PathBuf::from(fs::read_to_string(mark).ok()?);
+    let mp4 = PathBuf::from(part.to_str()?.strip_suffix(".mp4.part")?.to_owned() + ".mp4");
+    let ours = part.parent() == mkv.parent() && !part.exists() && mp4.is_file();
+    (ours && remux::same_length(mkv, &mp4).is_ok()).then_some(mp4)
 }
 
 /// An attempt cut off by quitting left its `.part`, named in `mark`: only that file goes.
@@ -351,7 +367,7 @@ fn owned_with(path: &Path, suffix: &str) -> Option<(String, String)> {
 }
 
 /// Where the ` YYYY-MM-DD HH.MM.SS` time stamp starts in a stem Backsight wrote, after a name.
-fn stamp_at(stem: &str) -> Option<usize> {
+pub(crate) fn stamp_at(stem: &str) -> Option<usize> {
     // A taken name gets " (2)", " (3)" …
     let base = match stem.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
         Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
@@ -522,6 +538,39 @@ mod tests {
         drop_conversion(&cut);
         assert!(!half_2.exists() && !conversion_mark(&cut).exists());
         assert_eq!(fs::read(&cut).unwrap(), b"x");
+    }
+
+    #[test]
+    fn a_conversion_cut_off_after_publishing_its_mp4_is_not_made_twice() {
+        use backsight_encode::{
+            catalog::resolve,
+            mux::{Muxer, Track, needs_global_header},
+            session::VideoSession,
+        };
+        let d = tempfile::tempdir().unwrap();
+        let mkv = d.path().join("Backsight 2026-11-10 14.03.07.mkv");
+        let c = Catalog::get();
+        let container = c.container("mkv").unwrap();
+        let venc = c.video_encoder("x264").unwrap();
+        let gh = needs_global_header(container);
+        let mut video = VideoSession::open(venc, &resolve(&c.video_options(venc), None), 320, 180, 30, gh).unwrap();
+        let mut mux = Muxer::create(&mkv, container, &video.params(), &[]).unwrap();
+        for i in 0..60 {
+            video.send(i, &mut |p| mux.write(Track::Video, &p).unwrap()).unwrap();
+        }
+        video.finish(&mut |p| mux.write(Track::Video, &p).unwrap()).unwrap();
+        mux.finish().unwrap();
+
+        mark_conversion(&mkv);
+        let mp4 = finish_conversion(&mkv).unwrap();
+        assert_eq!(mp4, mkv.with_extension("mp4"));
+        // Killed before the mark went: it still names the `.part`, which was renamed to the MP4.
+        fs::write(conversion_mark(&mkv), format!("{}.part", mp4.display())).unwrap();
+        assert_eq!(finish_conversion(&mkv).unwrap(), mp4, "the published MP4 is the conversion");
+        assert!(!conversion_mark(&mkv).exists());
+        let mut left: Vec<_> = fs::read_dir(d.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+        left.sort();
+        assert_eq!(left, [mkv.file_name().unwrap(), mp4.file_name().unwrap()], "no (2) copy");
     }
 
     #[test]

@@ -13,3 +13,7 @@ Only the latest release is supported. Installed copies update themselves; update
 ## Non-security issues
 
 Use a normal [issue](https://github.com/backsight-app/backsight/issues). Problem reports list the programs that were running; review them before posting (see the [privacy statement](docs/privacy.md)).
+
+## Keys for the AI helper
+
+The optional AI helper's keys are kept in Windows Credential Manager on the PC, never in the settings file, logs or problem reports. If you find a way one could leak, report it privately as above.

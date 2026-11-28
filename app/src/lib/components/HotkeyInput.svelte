@@ -23,7 +23,8 @@
     onchange,
     label,
     conflict = "",
-  }: { value: string; onchange: (v: string) => void; label: string; conflict?: string } = $props();
+    lit = false,
+  }: { value: string; onchange: (v: string) => void; label: string; conflict?: string; lit?: boolean } = $props();
 
   let recording = $state(false);
   let button: HTMLButtonElement;
@@ -72,6 +73,7 @@
   class="hotkey"
   class:recording
   class:conflict={!!conflict}
+  class:lit
   aria-label={recording
     ? `${label}: press a key combo. Escape cancels, Backspace clears.`
     : `${label}: ${value || "no key"}. Press to change.`}
@@ -113,6 +115,42 @@
   }
   .hotkey.conflict {
     border-color: var(--rec);
+  }
+  .hotkey {
+    position: relative;
+    transition: border-color var(--dur-fast), box-shadow var(--dur), transform var(--dur-fast) var(--ease-out);
+  }
+  /* Its key was just pressed: the caps light up and sink a little, then let go. */
+  .hotkey.lit {
+    border-color: var(--accent);
+  }
+  .hotkey.lit :global(kbd) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: #fff;
+    animation: key-press 600ms var(--ease-out);
+  }
+  .hotkey::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow: 0 0 0 3px var(--accent-soft), 0 0 22px var(--accent-glow);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 500ms var(--ease-out);
+  }
+  .hotkey.lit::after {
+    opacity: 1;
+    transition-duration: var(--dur-fast);
+  }
+  @keyframes key-press {
+    0% {
+      transform: translateY(1px);
+    }
+    20% {
+      transform: translateY(2px);
+    }
   }
   .dot {
     width: 8px;

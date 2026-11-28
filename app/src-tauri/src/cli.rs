@@ -12,6 +12,17 @@ pub fn run() -> Option<i32> {
         "--report" => Some(crate::report::run()),
         // Captions for a saved clip, in their own low-priority process (ADR 0016).
         backsight_captions::CHILD_FLAG => Some(backsight_captions::child_process()),
+        // Finding highlights in a recording, in its own low-priority process (ADR 0018).
+        backsight_engine::highlights::CHILD_FLAG => Some(backsight_engine::highlights::child_process()),
+        // Making one short, in its own low-priority process (ADR 0019).
+        backsight_engine::shorts::CHILD_FLAG => {
+            let _ = backsight_engine::logging::init_child("shorts");
+            Some(backsight_engine::shorts::child_process())
+        }
+        // The first words said in each highlight, for its title, in its own low-priority process.
+        backsight_engine::titles::CHILD_FLAG => Some(backsight_engine::titles::child_process()),
+        // Removes the AI helper's keys from Credential Manager; a real uninstall runs it (ADR 0020).
+        backsight_engine::credentials::FORGET_FLAG => Some(backsight_engine::credentials::child_process()),
         _ => None,
     }
 }

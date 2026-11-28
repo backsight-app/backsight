@@ -8,7 +8,7 @@ use backsight_encode::{
     catalog::resolve,
     mux::{Muxer, Track, needs_global_header},
     session::{AudioSession, VideoSession},
-    vertical::make_vertical,
+    vertical::{Aspect, make_vertical},
 };
 use serde_json::Value;
 use std::{
@@ -92,13 +92,17 @@ fn make_clip(dir: &Path) -> PathBuf {
 fn a_wide_clip_becomes_a_9_16_clip_with_its_audio() {
     let d = dir("wide");
     let src = make_clip(&d);
+    assert!(backsight_encode::media::chapters(&src).unwrap().is_empty(), "no markers, no chapters");
+    let levels = backsight_encode::media::audio_levels(&src, 0).unwrap();
+    assert!((3..=5).contains(&levels.len()), "two levels a second for 2 s: {levels:?}");
+    assert!(levels.iter().any(|l| *l > -40.0), "the tone is heard: {levels:?}");
 
     let c = Catalog::get();
     let container = Catalog::clip_container(c.container("mp4").unwrap());
     let venc = c.video_encoder("x264").unwrap();
     let values = resolve(&c.video_options(venc), None);
     let dst = d.join("clip (vertical).mp4");
-    let out = make_vertical(&src, &dst, &container, venc, &values, None).unwrap();
+    let out = make_vertical(&src, &dst, &container, venc, &values, Aspect::TALL, None).unwrap();
     assert_eq!(out, dst);
     assert!(!d.join("clip (vertical).mp4.part").exists(), "the .part is renamed");
 
@@ -116,11 +120,20 @@ fn a_wide_clip_becomes_a_9_16_clip_with_its_audio() {
     let (was, now) = (av_offset(&src), av_offset(&out));
     assert!((now - was).abs() < 1.0 / 30.0, "audio stays in sync: {was} s before, {now} s after");
 
+    // The other shapes, from the same 1080p clip.
+    for (shape, size) in [("1:1", (1080, 1080)), ("4:5", (864, 1080))] {
+        let dst = d.join(format!("clip {} (vertical).mp4", shape.replace(':', "x")));
+        let out = make_vertical(&src, &dst, &container, venc, &values, Aspect::from_setting(shape), None).unwrap();
+        let v = ffprobe(&out);
+        let video = v["streams"].as_array().unwrap().iter().find(|s| s["codec_type"] == "video").cloned().unwrap();
+        assert_eq!((video["width"].as_u64(), video["height"].as_u64()), (Some(size.0), Some(size.1)), "{shape}");
+    }
+
     // A second one never replaces the first. This one has captions from 0.5 s on.
     let srt = d.join("clip.srt");
     fs::write(&srt, "1\n00:00:00,500 --> 00:00:02,000\nThat was close!\n").unwrap();
     let mut captions = Captions::load(&srt).unwrap();
-    let again = make_vertical(&src, &dst, &container, venc, &values, Some(&mut captions)).unwrap();
+    let again = make_vertical(&src, &dst, &container, venc, &values, Aspect::TALL, Some(&mut captions)).unwrap();
     assert_eq!(again, d.join("clip (vertical) (2).mp4"));
     assert!(captions.burned());
     let (plain, burned) = (luma_at(&out, "1"), luma_at(&again, "1"));
@@ -160,7 +173,8 @@ That was close!
     let container = Catalog::clip_container(c.container("mp4").unwrap());
     let venc = c.video_encoder("x264").unwrap();
     let values = resolve(&c.video_options(venc), None);
-    make_vertical(&late, &d.join("late (vertical).mp4"), &container, venc, &values, Some(&mut captions)).unwrap();
+    make_vertical(&late, &d.join("late (vertical).mp4"), &container, venc, &values, Aspect::TALL, Some(&mut captions))
+        .unwrap();
     assert!(captions.burned(), "the caption at 0.5 s of the file shows");
     let (was, now) = (av_offset(&late), av_offset(&d.join("late (vertical).mp4")));
     assert!((now - was).abs() < 1.0 / 30.0, "audio stays in sync: {was} s before, {now} s after");
@@ -177,7 +191,7 @@ fn a_broken_clip_leaves_nothing() {
     let venc = c.video_encoder("x264").unwrap();
     let dst = d.join("broken (vertical).mp4");
     let values = resolve(&c.video_options(venc), None);
-    assert!(make_vertical(&src, &dst, &container, venc, &values, None).is_err());
+    assert!(make_vertical(&src, &dst, &container, venc, &values, Aspect::TALL, None).is_err());
     let left: Vec<_> = fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(left, vec![std::ffi::OsString::from("broken.mp4")]);
     let _ = fs::remove_dir_all(&d);

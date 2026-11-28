@@ -2,7 +2,8 @@
 # workspace or CI; run by hand from this folder (Windows needs the MSVC AddressSanitizer DLL,
 # `VC\Tools\MSVC\<ver>\bin\Hostx64\x64`, and `third_party\ffmpeg\bin` on PATH):
 #   cargo +nightly fuzz run <target> -- -max_total_time=600
-# Targets: settings, obs, json_apps, ini_and_registry, names, media. Seed `corpus/<target>/`
+# Targets: settings, obs, json_apps, ini_and_registry, names, media, ai_answer, captions, shorts,
+# highlights, facecam, languages, ollama. Seed `corpus/<target>/`
 # with real files (an OBS basic.ini + NUL + scene JSON, the media fixtures, ...) first.
 [package]
 name = "backsight-fuzz"
@@ -18,7 +19,10 @@ libfuzzer-sys = "0.4"
 backsight-config = { path = "../crates/backsight-config" }
 backsight-engine = { path = "../crates/backsight-engine" }
 backsight-encode = { path = "../crates/backsight-encode" }
+backsight-ai = { path = "../crates/backsight-ai" }
+backsight-captions = { path = "../crates/backsight-captions" }
 toml = "1"
+serde_json = "1"
 
 [workspace]
 
@@ -60,6 +64,55 @@ bench = false
 [[bin]]
 name = "media"
 path = "fuzz_targets/media.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ai_answer"
+path = "fuzz_targets/ai_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "captions"
+path = "fuzz_targets/captions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shorts"
+path = "fuzz_targets/shorts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "highlights"
+path = "fuzz_targets/highlights.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "facecam"
+path = "fuzz_targets/facecam.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "languages"
+path = "fuzz_targets/languages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ollama"
+path = "fuzz_targets/ollama.rs"
 test = false
 doc = false
 bench = false

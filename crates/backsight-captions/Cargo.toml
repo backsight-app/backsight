@@ -16,9 +16,11 @@ tracing-subscriber.workspace = true
 # whisper.cpp, built from source with CMake, CPU only (no GPU features).
 whisper-rs = "0.16"
 sha2 = "0.10"
+# Letter boundaries, so a cut never strands a mark (already built for other crates).
+unicode-segmentation = "1.13"
 # The model download. The versions and TLS setup the updater plugin already uses, so nothing new
 # is compiled but the small blocking wrapper.
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider", "system-proxy"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 windows = { workspace = true, features = ["Win32_System_Threading"] }
 

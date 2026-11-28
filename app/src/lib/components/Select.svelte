@@ -2,6 +2,7 @@
   // A dropdown whose options explain themselves: hover or arrow onto a choice to
   // see what it's good and bad at before you pick it.
   import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
+  import type { Snippet } from "svelte";
   import { glossary, type Choice } from "../content";
   import Icon from "./Icon.svelte";
   import TermCard from "./TermCard.svelte";
@@ -12,7 +13,16 @@
     onchange,
     name = "",
     label = "",
-  }: { value: any; choices: Choice[]; onchange: (v: any) => void; name?: string; label?: string } = $props();
+    detail,
+  }: {
+    value: any;
+    choices: Choice[];
+    onchange: (v: any) => void;
+    name?: string;
+    label?: string;
+    /** The info pane for the choice hovered or arrowed onto, in place of its glossary entry. */
+    detail?: Snippet<[Choice]>;
+  } = $props();
 
   const uid = `sel-${Math.random().toString(36).slice(2, 9)}`;
   let open = $state(false);
@@ -22,7 +32,7 @@
   let list: HTMLDivElement | undefined = $state();
 
   const selected = $derived(choices.find((c) => c.value === value));
-  const hasInfo = $derived(choices.some((c) => c.glossary));
+  const hasInfo = $derived(!!detail || choices.some((c) => c.glossary));
   const activeChoice = $derived(choices[active]);
   const activeEntry = $derived(activeChoice?.glossary ? glossary[activeChoice.glossary] : undefined);
 
@@ -156,7 +166,9 @@
     </div>
     {#if hasInfo}
       <div class="info" aria-live="polite">
-        {#if activeEntry}
+        {#if detail && activeChoice}
+          {@render detail(activeChoice)}
+        {:else if activeEntry}
           <TermCard entry={activeEntry} />
         {:else}
           <p class="muted">{activeChoice?.hint ?? ""}</p>
@@ -180,7 +192,7 @@
     color: var(--text);
     font: inherit;
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s;
+    transition: border-color var(--dur-fast), background var(--dur-fast), box-shadow var(--dur), transform var(--dur-fast) var(--ease-out);
   }
   .select:hover {
     border-color: var(--text-faint);
@@ -206,6 +218,10 @@
   }
   .select :global(svg) {
     color: var(--text-faint);
+    transition: transform var(--dur) var(--ease-spring);
+  }
+  .select[aria-expanded="true"] :global(svg) {
+    transform: rotate(180deg);
   }
   .popup {
     position: fixed;
@@ -217,7 +233,8 @@
     background: var(--bg-pop);
     box-shadow: var(--shadow);
     overflow: hidden;
-    animation: drop 0.14s ease-out;
+    transform-origin: top center;
+    animation: drop var(--dur) var(--ease-spring);
   }
   .popup.with-info {
     grid-template-columns: 280px 340px;
@@ -225,7 +242,7 @@
   @keyframes drop {
     from {
       opacity: 0;
-      transform: translateY(-4px);
+      transform: translateY(-4px) scale(0.97);
     }
   }
   .options {
@@ -250,6 +267,7 @@
     border-radius: 7px;
     cursor: pointer;
     outline: none;
+    transition: background var(--dur-fast);
   }
   .option.active {
     background: var(--bg-hover);

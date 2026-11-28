@@ -7,7 +7,6 @@ export type Status = "preview" | "loading" | "saving" | "saved" | "error";
 
 export const app = $state({
   settings: structuredClone(defaults) as any,
-  advanced: false,
   status: (isTauri() ? "loading" : "preview") as Status,
   error: "",
   // Never save until the file was read: a broken file must not be overwritten with defaults.
@@ -50,6 +49,10 @@ export async function loadSettings() {
     // The engine changes only video. An edit still waiting for its save is newer and wins (its save
     // restarts the session anyway); otherwise the auto-save writes the new video with any other edit.
     if (timer === undefined) app.settings.video = e.payload.video;
+  });
+  // Windows refused the Run key: the switch goes back to what was saved, unless edited again since.
+  listen<boolean>("start-with-windows", (e) => {
+    if (timer === undefined) app.settings.general.start_with_windows = e.payload;
   });
   try {
     app.settings = await invoke("get_settings");

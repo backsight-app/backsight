@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-ai-memory-saving"
+description = "Enables the ai_memory_saving command without any pre-configured scope."
+commands.allow = ["ai_memory_saving"]
+
+[[permission]]
+identifier = "deny-ai-memory-saving"
+description = "Denies the ai_memory_saving command without any pre-configured scope."
+commands.deny = ["ai_memory_saving"]

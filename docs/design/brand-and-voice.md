@@ -45,6 +45,14 @@ The brand gradient is `135°, #8B5CF6 → #6366F1 → #22D3EE`.
 
 The app bundles **Inter** (text) and **Sora** (headings and the wordmark) as variable fonts through `@fontsource-variable`, so nothing is downloaded at run time; Segoe UI is the fallback. Brand art uses Segoe UI Variable Display (700 weight, -0.02em tracking); in its wordmark "Back" is white and "sight" carries the gradient.
 
+## Motion
+
+Motion says that something happened, never what: the words and colours carry the state. Tokens live in `app/src/app.css` (`--dur-fast` 120 ms, `--dur` 180 ms, `--dur-slow` 250 ms, `--ease-out`, `--ease-spring`) and `app/src/lib/motion.ts` mirrors them for Svelte transitions.
+
+- Only `transform` and `opacity` move; nothing animates layout. Infinite animations are limited to small status dots, the recording edge on Home and loading shimmers.
+- Shared pieces in `app/src/lib/components`: `StatusDot` (idle, working, ok, armed, live, warn, problem), `Tick`, `ProgressBar` (a sweep when the job can't tell how far it is), `CountUp`.
+- Windows "Animation effects" off (`prefers-reduced-motion: reduce`) stops all movement; state changes still show through colour and text.
+
 ## Voice
 
 **In-app explanations** (`content/glossary.en.json` and UI text) are for players, not engineers: plain words, direct, no filler.

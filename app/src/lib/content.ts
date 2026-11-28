@@ -67,8 +67,7 @@ export function resolved(defs: OptionDef[], saved: Record<string, any> = {}) {
   return Object.fromEntries(defs.map((o) => [o.id, saved[o.id] ?? o.default]));
 }
 
-export function isVisible(opt: OptionDef, values: Record<string, any>, advanced: boolean) {
-  if (opt.advanced && !advanced) return false;
+export function isVisible(opt: OptionDef, values: Record<string, any>) {
   return !opt.showIf || opt.showIf.in.includes(values[opt.showIf.option]);
 }
 

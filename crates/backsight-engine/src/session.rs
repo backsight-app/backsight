@@ -886,6 +886,13 @@ impl ReplaySession {
         self.recording.as_ref().map(Recording::time)
     }
 
+    /// Where the recording is now, for noting a saved clip's moment in it (ADR 0018): `None` when
+    /// not recording or paused (the moment isn't in the file). Split into parts, it is the time in
+    /// all of them one after another (`highlights::note_recording` finds the part).
+    pub fn recording_now(&self) -> Option<Duration> {
+        self.recording.as_ref().filter(|r| r.paused_since.is_none()).map(Recording::time)
+    }
+
     /// Why the current recording stopped on its own (it still needs [`Self::stop_recording`]).
     pub fn recording_error(&self) -> Option<String> {
         lock(&self.shared.record_error).clone()

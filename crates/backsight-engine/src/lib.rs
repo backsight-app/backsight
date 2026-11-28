@@ -11,12 +11,16 @@ pub mod audio;
 pub mod autostart;
 pub mod capture;
 pub mod crash;
+pub mod credentials;
 pub mod game;
+pub mod highlights;
 pub mod hotkeys;
 pub mod input;
 mod job;
+pub use job::kill_on_exit;
 pub mod library;
 pub mod logging;
+pub mod ollama_env;
 pub mod overlays;
 pub mod overload;
 pub mod pacer;
@@ -26,10 +30,12 @@ pub mod replay;
 pub mod screenshot;
 pub mod session;
 pub mod setup;
+pub mod shorts;
 pub mod shutdown;
 pub mod sounds;
 pub mod stack;
 pub mod system;
+pub mod titles;
 pub mod tune;
 pub mod vertical;
 pub mod watchdog;
@@ -82,5 +88,14 @@ pub mod fuzz {
     }
     pub fn recovery_names(name: &str) {
         crate::recovery::fuzz_names(name);
+    }
+    pub fn shorts(text: &str, start_ms: u64, len_ms: u64) {
+        crate::shorts::fuzz(text, start_ms, len_ms);
+    }
+    pub fn vertical_jobs(text: &str) {
+        crate::vertical::fuzz(text);
+    }
+    pub fn highlights(text: &str, durations_ms: &[u64]) {
+        crate::highlights::fuzz(text, durations_ms);
     }
 }

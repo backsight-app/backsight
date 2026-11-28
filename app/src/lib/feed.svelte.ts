@@ -7,8 +7,9 @@ import type { Library } from "./library";
 
 const SEEN = "backsight.librarySeen";
 
-export const feed = $state<{ lib: Library | null; seen: number; space: [number, number] | null }>({
+export const feed = $state<{ lib: Library | null; failed: boolean; seen: number; space: [number, number] | null }>({
   lib: null,
+  failed: false, // the Library couldn't be read (shown instead of loading forever)
   seen: readSeen(),
   space: null,
 });
@@ -31,20 +32,26 @@ export function markSeen() {
 
 let started = false;
 export function startFeed() {
-  if (started || !isTauri()) return;
+  if (started) return;
   started = true;
+  if (!isTauri()) {
+    // Preview mode: set `backsightFeed.lib` from the browser console to try Home and the celebrations.
+    if (import.meta.env.DEV) (globalThis as any).backsightFeed = feed;
+    return;
+  }
   // First run: nothing counts as new yet.
   if (!feed.seen) markSeen();
   let retries = 0;
   const scan = () =>
     invoke<Library>("list_library").then((l) => {
       feed.lib = l;
+      feed.failed = false;
       // A clip read too early has no thumbnail yet: the Library tries again while it's new.
       const newest = l.items[0];
       if (newest?.kind === "video" && !newest.thumbnail && Date.now() - newest.created_ms < 120_000 && retries++ < 2) {
         setTimeout(scan, 3000);
       }
-    }, () => {});
+    }, () => (feed.failed = true));
   const load = () => {
     retries = 0;
     void scan();

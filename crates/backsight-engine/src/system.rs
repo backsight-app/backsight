@@ -63,6 +63,13 @@ pub fn physical_memory() -> Option<u64> {
     unsafe { GlobalMemoryStatusEx(&mut m) }.ok().map(|()| m.ullTotalPhys)
 }
 
+/// Physical memory free now in bytes, or `None` if Windows won't say.
+pub fn available_memory() -> Option<u64> {
+    let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: `m` is a valid MEMORYSTATUSEX with `dwLength` set, as the call requires.
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok().map(|()| m.ullAvailPhys)
+}
+
 /// Free and total bytes on the drive that holds `dir`, or `None` if Windows won't say. Can
 /// take seconds on a sleeping or network drive, so call it off the UI thread.
 pub fn disk_space(dir: &Path) -> Option<(u64, u64)> {

@@ -63,7 +63,8 @@ $tests = @(
     @("loopback", "WASAPI desktop audio, continuous and on the QPC clock"),
     @("raw_input", "Hotkeys through Raw Input"),
     @("colour", "Colour bars and range ramps through the GPU converter and NVENC read back as BT.709 limited range; wrong-matrix and wrong-range controls are caught (synthetic pattern)"),
-    @("quality", "x264 and NVENC H.264/HEVC defaults are checked against PSNR, SSIM and available VMAF floors; good and bad controls (including an x264 wrong-matrix control) bracket the floors (synthetic reference)", "backsight-encode")
+    @("quality", "x264 and NVENC H.264/HEVC defaults are checked against PSNR, SSIM and available VMAF floors; good and bad controls (including an x264 wrong-matrix control) bracket the floors (synthetic reference)", "backsight-encode"),
+    @("short", "Shorts from each H.264 hardware encoder keep sound and picture within a frame (synthetic step clip)", "backsight-encode")
 )
 $lines += "## Hardware tests (release)", ""
 foreach ($t in $tests) {

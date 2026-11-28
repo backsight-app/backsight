@@ -4,17 +4,30 @@
   import Row from "../lib/components/Row.svelte";
   import Select from "../lib/components/Select.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
+  import CountUp from "../lib/components/CountUp.svelte";
+  import StatusDot from "../lib/components/StatusDot.svelte";
+  import { isTauri } from "@tauri-apps/api/core";
+  import { formatClock } from "../lib/library";
+  import { live } from "../lib/live.svelte";
   import { catalog, estimateKbps, formatDuration, megabytes } from "../lib/content";
   import { app } from "../lib/settings.svelte";
 
   const r = $derived(app.settings.replay);
   const rate = $derived(estimateKbps(app.settings));
   const ram = $derived(rate.video === null ? null : megabytes(rate.video + rate.audio, r.length_seconds));
+  // Armed: the engine says the rewind is running (in preview, the switch stands in for it).
+  const armed = $derived(live.status ? live.status.state === "on" : !isTauri() && r.enabled);
+  const held = $derived(live.status?.state === "on" ? Math.min(r.length_seconds, Math.floor(live.status.buffer_seconds)) : null);
 </script>
 
 <div class="stack">
-  <section class="card">
+  <section class="card replay" class:armed>
     <Row term="instant-replay">
+      <span class="state" role="status">
+        {#if armed}<StatusDot state="armed" />{#if held !== null}Holding <span aria-live="off"><CountUp value={held} step={1} format={(n) => formatClock(Math.round(n) * 1000)} /></span>{:else}On{/if}
+        {:else if live.status?.state === "failed"}<StatusDot state="problem" />Problem: see Home
+        {:else}<StatusDot state="idle" />Off{/if}
+      </span>
       <Toggle label="Instant Replay" checked={r.enabled} onchange={(v) => (r.enabled = v)} />
     </Row>
     <Row term="replay-length">
@@ -33,6 +46,11 @@
     <Row term="clip-shape">
       <Select name="clip-shape" label="Clip shape" value={r.clip_shape} choices={catalog.clipShapes} onchange={(x) => (r.clip_shape = x)} />
     </Row>
+    {#if r.clip_shape !== "wide"}
+      <Row term="tall-shape">
+        <Select name="tall-shape" label="Phone clip shape" value={r.tall_shape} choices={catalog.tallShapes} onchange={(x) => (r.tall_shape = x)} />
+      </Row>
+    {/if}
   </section>
 
   <section class="meter">
@@ -58,6 +76,34 @@
 </div>
 
 <style>
+  /* Armed: the card's edge glows softly while the rewind runs. */
+  .replay {
+    position: relative;
+  }
+  .replay::after {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow: 0 0 0 1px rgb(52 211 153 / 0.28), 0 0 32px rgb(52 211 153 / 0.08);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-slow) var(--ease-out);
+  }
+  .replay.armed::after {
+    opacity: 1;
+  }
+  .state {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+  }
+  .armed .state {
+    color: var(--ok);
+  }
   .value {
     min-width: 72px;
     text-align: right;

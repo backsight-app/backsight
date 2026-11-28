@@ -7,6 +7,7 @@
   import { version, bundle } from "../../src-tauri/tauri.conf.json";
   import Row from "../lib/components/Row.svelte";
   import Toggle from "../lib/components/Toggle.svelte";
+  import ProgressBar from "../lib/components/ProgressBar.svelte";
   import { app } from "../lib/settings.svelte";
   import { installUpdate as install } from "../lib/setup";
 
@@ -148,7 +149,8 @@
       </Row>
       <div aria-live="polite">
         {#if updateState === "current"}<p class="update-note">You have the newest version.</p>{/if}
-        {#if updateState === "installing"}<p class="update-note">{percent === null ? "Downloading…" : `Downloading… ${percent}%`} Backsight closes and reopens when it's done.</p>{/if}
+        {#if updateState === "installing"}<p class="update-note">{percent === null ? "Downloading…" : `Downloading… ${percent}%`} Backsight closes and reopens when it's done.</p>
+          <div class="update-bar"><ProgressBar value={percent} label="Downloading the update" width="min(320px, 100%)" /></div>{/if}
         {#if update && updateState !== "installing"}<p class="update-note">Backsight {update.version} is ready. Installing closes and reopens Backsight; a recording in progress is saved first.</p>{/if}
         {#if update?.notes}<pre class="update-note notes">{update.notes}</pre>{/if}
         {#if updateError}<p class="update-note" role="alert">{updateError}</p>{/if}
@@ -178,6 +180,9 @@
 </div>
 
 <style>
+  .update-bar {
+    padding: 0 0 14px;
+  }
   .about {
     display: flex;
     gap: 16px;

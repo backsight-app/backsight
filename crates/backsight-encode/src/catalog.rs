@@ -21,6 +21,31 @@ pub struct Catalog {
     pub capture_targets: Vec<Choice>,
     /// Shape of saved clips: wide, vertical or both (ADR 0015).
     pub clip_shapes: Vec<Choice>,
+    /// Languages people speak, as Whisper codes (the first is `auto`).
+    pub caption_languages: Vec<Choice>,
+    /// Shape of vertical clips: 9:16, 4:5 or 1:1.
+    pub tall_shapes: Vec<Choice>,
+    /// How captions look in shorts; the first is the fallback for an unknown setting.
+    pub caption_styles: Vec<CaptionStyle>,
+    /// What a video shows ("What kind of video?"): how its shorts are framed and what the AI helper is
+    /// told. The first is the fallback for an unknown value.
+    pub video_kinds: Vec<VideoKind>,
+    /// How every short is encoded and written, whatever the user's own settings (ADR 0019).
+    pub short_profile: ShortProfile,
+}
+
+/// The fixed encode of a short: about 12 Mbps, at most 25 Mbps, closed GOP, plain MP4 with the
+/// index at the front and no edit lists, which every site takes.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortProfile {
+    /// Option values by option id, resolved against each H.264 encoder's own options.
+    pub values: EncoderOptions,
+    /// FFmpeg options set after those (the rate cap every family understands, closed GOP).
+    pub ffmpeg: BTreeMap<String, String>,
+    pub muxer_options: BTreeMap<String, String>,
+    /// The largest file a short may be (Instagram's limit); a long short's bitrate is lowered to fit.
+    pub max_megabytes: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,6 +155,27 @@ pub struct Choice {
     pub hint: Option<String>,
 }
 
+/// A caption style: its choice on the Shorts page and how it is drawn (the page's preview reads
+/// the same `look`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct CaptionStyle {
+    pub value: String,
+    pub label: String,
+    pub glossary: String,
+    pub look: crate::burn::Look,
+}
+
+/// One answer to "What kind of video?".
+#[derive(Debug, Clone, Deserialize)]
+pub struct VideoKind {
+    pub value: String,
+    pub label: String,
+    pub glossary: String,
+    pub framing: crate::framing::Mode,
+    /// What the AI helper is told the video is (empty: nothing).
+    pub ai: String,
+}
+
 /// Only show an option while another option has one of these values.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ShowIf {
@@ -152,6 +198,18 @@ impl Catalog {
     pub fn get() -> &'static Catalog {
         static CATALOG: OnceLock<Catalog> = OnceLock::new();
         CATALOG.get_or_init(|| serde_json::from_str(CATALOG_JSON).expect("content/encoders.json matches the schema"))
+    }
+
+    /// How captions of style `id` are drawn; an unknown id (a hand-edited setting) gets the first style.
+    pub fn caption_look(&self, id: &str) -> &crate::burn::Look {
+        let style = self.caption_styles.iter().find(|s| s.value == id).or(self.caption_styles.first());
+        &style.expect("content/encoders.json has caption styles").look
+    }
+
+    /// The kind of video `id`; an unknown id (a hand-edited file, an older Backsight) is the first.
+    pub fn video_kind(&self, id: &str) -> &VideoKind {
+        let kind = self.video_kinds.iter().find(|k| k.value == id).or(self.video_kinds.first());
+        kind.expect("content/encoders.json has video kinds")
     }
 
     pub fn video_encoder(&self, id: &str) -> Option<&VideoEncoder> {
@@ -269,8 +327,12 @@ mod tests {
                 .chain(&c.frame_rates)
                 .chain(&c.capture_targets)
                 .chain(&c.clip_shapes)
+                .chain(&c.caption_languages)
+                .chain(&c.tall_shapes)
                 .map(|ch| ch.glossary.as_deref().unwrap_or("<none>")),
         );
+        refs.extend(c.caption_styles.iter().map(|s| s.glossary.as_str()));
+        refs.extend(c.video_kinds.iter().map(|k| k.glossary.as_str()));
         let options = all_options(c);
         for opt in &options {
             refs.push(&opt.glossary);
@@ -333,6 +395,17 @@ mod tests {
         assert!(c.frame_rates.iter().any(|ch| ch.value.as_integer() == Some(i64::from(s.video.fps))));
         assert!(c.capture_targets.iter().any(|ch| ch.value.as_str() == Some(s.video.capture_target.as_str())));
         assert!(c.clip_shapes.iter().any(|ch| ch.value.as_str() == Some(s.replay.clip_shape.as_str())));
+        assert!(c.tall_shapes.iter().any(|ch| ch.value.as_str() == Some(s.replay.tall_shape.as_str())));
+        assert!(c.caption_languages.iter().any(|ch| ch.value.as_str() == Some(s.audio.captions_language.as_str())));
+        assert!(c.caption_styles.iter().any(|st| st.value == s.shorts.caption_style));
+        assert!(c.caption_styles.iter().any(|st| st.value == "classic"), "vertical clips' captions");
+        // "Other" comes first: it is today's framing, and what an unknown kind falls back to.
+        assert_eq!(
+            (c.video_kinds[0].value.as_str(), c.video_kinds[0].framing),
+            ("other", crate::framing::Mode::Action)
+        );
+        assert_eq!(c.video_kind("no such kind").value, "other");
+        assert_eq!(c.video_kind("fps").framing, crate::framing::Mode::Crosshair);
     }
 
     #[test]

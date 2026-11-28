@@ -84,6 +84,9 @@ fn assert_markers(path: &Path, what: &str) {
     let near = |a: f64, b: f64| (a - b).abs() < 0.05;
     assert!(near(got[0].0, 0.0) && near(got[1].0, 1.0) && near(got[2].0, 2.0), "{what}: {got:?}");
     assert!(got.windows(2).all(|w| w[0].1 == w[1].0) && got[2].1 >= 2.9, "{what}: {got:?}");
+    // Backsight reads the markers back, without the "Start" chapter.
+    let read = backsight_encode::media::chapters(path).unwrap();
+    assert!(read.len() == 2 && read[0].abs_diff(1000) < 50 && read[1].abs_diff(2000) < 50, "{what}: {read:?}");
 }
 
 #[test]

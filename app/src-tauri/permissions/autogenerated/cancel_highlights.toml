@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-highlights"
+description = "Enables the cancel_highlights command without any pre-configured scope."
+commands.allow = ["cancel_highlights"]
+
+[[permission]]
+identifier = "deny-cancel-highlights"
+description = "Denies the cancel_highlights command without any pre-configured scope."
+commands.deny = ["cancel_highlights"]

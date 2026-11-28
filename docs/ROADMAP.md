@@ -90,6 +90,32 @@ Open or dropped checks:
 - ✅ On-device captions with whisper.cpp: opt-in 61 MB model download, a `.srt` per clip ([ADR 0016](adr/0016-on-device-captions.md), 0.1.5); captions burned into vertical clips (0.1.8)
 - ✅ New default hotkeys (Alt+C, Alt+R, Alt+S family) with NVIDIA-clash fallbacks, and a No key option (0.1.6)
 - ✅ Redesign: neutral dark theme, violet accent, bundled Inter and Sora fonts, rebuilt Home (0.1.7)
+- ✅ Hotkey clash detection: about 50 overlay, chat, recording and screenshot apps found, their saved keys read where possible, keys another program holds detected; **Give Backsight other keys** ([ADR 0017](adr/0017-other-apps-hotkeys-read-only.md), 0.1.12)
+- ✅ A deep check: fuzzing, mutation testing and a 3-hour run, about 400 new tests (0.1.17)
+- ✅ Update channels: **Get new versions early**; everyone else gets a version about two days later (0.1.19)
+- ✅ After a crash or a stuck step, Home offers a ready-made GitHub report; keyboard and screen-reader access throughout (0.1.20)
+- ✅ Setup tests how fast the encoder runs and picks lighter settings when needed; when clips stutter, Backsight lightens a setting by itself and tests again after a driver update (0.1.21)
+- ✅ Vertical clips in 9:16, 4:5 or 1:1 (next release)
+- ✅ Find highlights from sound and markers, and shorts from highlights or any part of any video, with captions, caption styles, a title on screen, framing that follows the action and a webcam box ([ADR 0018](adr/0018-find-highlights.md), [ADR 0019](adr/0019-shorts-format.md), [ADR 0021](adr/0021-shorts-framing.md), next release)
+- ✅ Optional AI helper for highlights, with a local model on the PC or an online service with the user's own key ([ADR 0020](adr/0020-ai-helper.md), next release)
+- ✅ Bigger optional caption models and a **Spoken language** setting (next release)
+
+## Next: easy AI helper and a livelier app ✅
+
+- ✅ AI helper set up in one place for every service: a status line (Not running, Starting, Needs a key, Checking, Ready, Downloading), Backsight notices a helper or key without a restart, starts an installed local helper itself, downloads a missing model with a progress bar, and says plainly what went wrong. It never runs another company's installer: a link instead
+- ✅ A shorter consent screen: what is sent, where, what it may cost
+- ✅ One settings view per page: the Simple/Advanced switch goes; extra encoder options fold under "More options"
+- ✅ Livelier window: status dots, ticks, sliding pop-ups, button feedback, progress bars, "Saved" flashes, counters, page transitions and more, all off when Windows reduces animations
+
+## Next: shorts that understand the video 🟡
+
+- ✅ Captions keep every word ("you" was dropped) and never split a number like $250,000
+- ✅ Find highlights shows live what it is doing, with time left, and never hangs: a stalled step says why, retries once, then falls back to Backsight's own picks
+- 🟡 Faster highlights: a quicker listening model for finding, more of the CPU when you're not playing, the AI model kept loaded and sized to your graphics card
+- ✅ Each local AI model says how it fits your graphics card, Best available picks the one that fits best, Test measures it, and Ollama's memory saving is one button away
+- ✅ "What kind of video?" per video, remembered per game: shooters keep the crosshair in view, the HUD is ignored, faces are followed in IRL and talking videos
+- 🟡 Knowledge bank ([ADR 0022](adr/0022-knowledge-bank.md), planned, first step being built): "Learn from this video" will digest a video (captions, pacing, cuts, framing, HUD, style) into a local bank that grows with every video and every fix, for every later short to use
+- 🟡 A testing program for all of it: fuzzing and mutation testing done for the new code; every AI model on real videos, chaos tests and long soak runs still to do
 
 ## Later ⏸️
 
@@ -97,4 +123,3 @@ Open or dropped checks:
 - Per-game profiles
 - Translations (`glossary.<lang>.json`)
 - Captions for recordings and for clips saved before captions were turned on
-- Vertical clips cut from recordings; framing that follows the action instead of the centre

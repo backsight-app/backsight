@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-find-highlights"
+description = "Enables the find_highlights command without any pre-configured scope."
+commands.allow = ["find_highlights"]
+
+[[permission]]
+identifier = "deny-find-highlights"
+description = "Denies the find_highlights command without any pre-configured scope."
+commands.deny = ["find_highlights"]

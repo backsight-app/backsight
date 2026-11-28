@@ -2,7 +2,22 @@
   "limits": {
     "replayLength": { "min": 15, "max": 1200, "step": 15 },
     "splitMinutes": { "min": 0, "max": 720 },
-    "screenshotQuality": { "min": 50, "max": 100 }
+    "screenshotQuality": { "min": 50, "max": 100 },
+    "shortLength": { "min": 15, "max": 180, "step": 5 }
+  },
+  "highlightReasons": {
+    "marker": "You set a marker",
+    "saved_clip": "You saved a clip",
+    "loud": "It gets loud",
+    "loud_game": "Loud fight",
+    "loud_voice": "You shouted",
+    "lively_talk": "Lively talk"
+  },
+  "shortProfile": {
+    "values": { "rc": "vbr", "bitrate": 12000, "max_bitrate": 25000, "keyint_sec": 2 },
+    "ffmpeg": { "maxrate": "25000000", "bufsize": "25000000", "flags": "+cgop", "threads": "1" },
+    "muxerOptions": { "movflags": "+faststart", "use_editlist": "0" },
+    "maxMegabytes": 300
   },
   "containers": [
     { "id": "mp4-fragmented", "label": "Crash-safe MP4", "ext": "mp4", "muxer": "mp4", "muxerOptions": { "movflags": "frag_keyframe+empty_moov+delay_moov+default_base_moof" }, "crashSafe": true, "clipMuxerOptions": {}, "glossary": "mp4-fragmented", "videoCodecs": ["h264", "hevc", "av1"], "audioEncoders": ["aac", "opus", "flac", "alac"] },
@@ -30,7 +45,7 @@
           { "value": "cq", "label": "Constant quality", "glossary": "cqp" }
         ] },
       { "id": "bitrate", "label": "Bitrate", "glossary": "bitrate", "kind": "number", "default": 20000, "min": 1000, "max": 150000, "step": 500, "unit": "Kbps", "ffmpeg": "b", "showIf": { "option": "rc", "in": ["cbr", "vbr"] } },
-      { "id": "max_bitrate", "label": "Maximum bitrate", "glossary": "max-bitrate", "kind": "number", "default": 30000, "min": 1000, "max": 200000, "step": 500, "unit": "Kbps", "ffmpeg": "maxrate", "advanced": true, "showIf": { "option": "rc", "in": ["vbr"] } },
+      { "id": "max_bitrate", "label": "Maximum bitrate", "glossary": "max-bitrate", "kind": "number", "default": 30000, "min": 1000, "max": 200000, "step": 500, "unit": "Kbps", "ffmpeg": "maxrate", "showIf": { "option": "rc", "in": ["vbr"] } },
       { "id": "cq", "label": "Quality level", "glossary": "quality-level", "kind": "number", "default": 21, "min": 1, "max": 51, "step": 1, "ffmpeg": "cq", "showIf": { "option": "rc", "in": ["cq"] } },
       { "id": "preset", "label": "Preset", "glossary": "preset", "kind": "select", "default": "p1", "ffmpeg": "preset",
         "choices": [
@@ -267,5 +282,45 @@
     { "value": "wide", "label": "Wide", "glossary": "clip-shape-wide", "hint": "Recommended" },
     { "value": "vertical", "label": "Vertical (for phones)", "glossary": "clip-shape-vertical" },
     { "value": "both", "label": "Both", "glossary": "clip-shape-both" }
+  ],
+  "captionLanguages": [
+    { "value": "auto", "label": "Detect by itself", "glossary": "captions-language-auto", "hint": "Recommended" },
+    { "value": "en", "label": "English", "glossary": "captions-language-en" },
+    { "value": "es", "label": "Spanish (Español)", "glossary": "captions-language-es" },
+    { "value": "fr", "label": "French (Français)", "glossary": "captions-language-fr" },
+    { "value": "de", "label": "German (Deutsch)", "glossary": "captions-language-de" },
+    { "value": "it", "label": "Italian (Italiano)", "glossary": "captions-language-it" },
+    { "value": "pt", "label": "Portuguese (Português)", "glossary": "captions-language-pt" },
+    { "value": "nl", "label": "Dutch (Nederlands)", "glossary": "captions-language-nl" },
+    { "value": "pl", "label": "Polish (Polski)", "glossary": "captions-language-pl" },
+    { "value": "ru", "label": "Russian (Русский)", "glossary": "captions-language-ru" },
+    { "value": "tr", "label": "Turkish (Türkçe)", "glossary": "captions-language-tr" },
+    { "value": "ja", "label": "Japanese (日本語)", "glossary": "captions-language-ja" },
+    { "value": "ko", "label": "Korean (한국어)", "glossary": "captions-language-ko" },
+    { "value": "zh", "label": "Chinese (中文)", "glossary": "captions-language-zh" }
+  ],
+  "tallShapes": [
+    { "value": "9:16", "label": "Tall (9:16)", "glossary": "tall-shape-9-16", "hint": "Recommended" },
+    { "value": "4:5", "label": "4:5", "glossary": "tall-shape-4-5" },
+    { "value": "1:1", "label": "Square", "glossary": "tall-shape-1-1" }
+  ],
+  "videoKinds": [
+    { "value": "other", "label": "Other", "glossary": "video-kind-other", "framing": "action", "ai": "" },
+    { "value": "fps", "label": "First-person shooter", "glossary": "video-kind-fps", "framing": "crosshair", "ai": "a first-person shooter game" },
+    { "value": "action", "label": "Third-person or action", "glossary": "video-kind-action", "framing": "game", "ai": "a third-person or action game" },
+    { "value": "strategy", "label": "Strategy or MOBA", "glossary": "video-kind-strategy", "framing": "game", "ai": "a strategy or MOBA game" },
+    { "value": "sports", "label": "Sports or racing", "glossary": "video-kind-sports", "framing": "game", "ai": "a sports or racing game" },
+    { "value": "talking", "label": "Talking or podcast", "glossary": "video-kind-talking", "framing": "faces", "ai": "people talking, like a podcast" },
+    { "value": "irl", "label": "IRL, challenge or vlog", "glossary": "video-kind-irl", "framing": "faces", "ai": "a real-life video: a challenge, vlog or IRL stream" }
+  ],
+  "captionStyles": [
+    { "value": "bold", "label": "Bold", "glossary": "caption-style-bold", "hint": "Recommended",
+      "look": { "size": 0.085, "weight": 900, "upper": true, "fill": "#FFFFFF", "outline": "#000000", "outlineWidth": 0.14, "active": "#FFE14D", "bottom": 0.74 } },
+    { "value": "word-box", "label": "Word box", "glossary": "caption-style-word-box",
+      "look": { "size": 0.075, "weight": 800, "upper": true, "fill": "#FFFFFF", "outline": "#000000", "outlineWidth": 0.08, "activeBox": "#8B3DFF", "bottom": 0.74 } },
+    { "value": "subtitle", "label": "Subtitle bar", "glossary": "caption-style-subtitle",
+      "look": { "size": 0.058, "weight": 600, "upper": false, "fill": "#FFFFFF", "box": "#000000B3", "bottom": 0.85 } },
+    { "value": "classic", "label": "Classic", "glossary": "caption-style-classic",
+      "look": { "size": 0.0625, "weight": 700, "upper": false, "fill": "#FFFFFF", "outline": "#000000", "outlineWidth": 0.1, "bottom": 0.85 } }
   ]
 }

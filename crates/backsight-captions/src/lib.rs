@@ -1,4 +1,4 @@
-//! Captions: on-device speech to text for the microphone track of saved clips (ADR 0015).
+//! Captions: on-device speech to text for the microphone track of saved clips (ADR 0016).
 //!
 //! After a clip is saved, [`Queue`] runs `backsight.exe --captions …` (one clip at a time) in a
 //! separate process at background priority on at most two threads, so the game and the capture
@@ -11,6 +11,11 @@ pub mod model;
 pub mod queue;
 mod whisper;
 
+/// For `fuzz/` (cargo-fuzz builds with `--cfg fuzzing`).
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub use whisper::language_code;
+
 pub use queue::Queue;
 
 use std::{
@@ -22,6 +27,14 @@ use std::{
 
 /// The command-line switch of the captions process.
 pub const CHILD_FLAG: &str = "--captions";
+
+/// How far a long listen is, and how to stop it: whisper.cpp's percent of the speech it was
+/// given, and a flag it checks between steps (it then fails).
+#[derive(Debug, Clone, Default)]
+pub struct Listening {
+    pub percent: std::sync::Arc<std::sync::atomic::AtomicI32>,
+    pub stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
 
 /// One clip to caption.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +64,12 @@ pub fn captions_path(clip: &Path) -> PathBuf {
     clip.with_extension("srt")
 }
 
+/// The game a Backsight file is named after (`Valorant 2026-11-08 14.03.07.mp4`), if any.
+pub fn game_of(video: &Path) -> Option<String> {
+    let p = whisper::prompt(video);
+    p.strip_prefix("A Backsight clip of ").and_then(|g| g.strip_suffix('.')).map(str::to_owned)
+}
+
 /// The CPU features the build expects (`GGML_NATIVE=OFF` builds for AVX2, FMA and F16C). Without
 /// them whisper.cpp would crash; most CPUs from 2015 on have them.
 pub fn cpu_supported() -> bool {
@@ -63,6 +82,13 @@ pub fn cpu_supported() -> bool {
 /// Threads for Whisper on a CPU with `logical` threads: a quarter of them, at most two.
 pub fn threads_for(logical: usize) -> usize {
     (logical / 4).clamp(1, 2)
+}
+
+/// Threads for listening when the user is waiting for it (pressed Find highlights) and the
+/// process runs below normal priority: half the logical processors, 2 to 8 (Whisper gains
+/// little past 8).
+pub fn threads_waited_for(logical: usize) -> usize {
+    (logical / 2).clamp(2, 8)
 }
 
 const OLD_CPU: &str = "Captions need a newer processor (most from 2015 on), so they are off on this PC.";
@@ -159,11 +185,13 @@ pub fn run(job: &Job, models: &Path) -> Outcome {
     let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
     let segments = whisper::transcribe(
         &audio,
-        &models.join(model::WHISPER.name),
+        &model::whisper(models, false),
         &models.join(model::VAD.name),
         &job.language,
         &whisper::prompt(&job.clip),
         threads_for(logical),
+        false,
+        None,
         background,
     );
     let segments = match segments {
@@ -190,6 +218,91 @@ pub fn run(job: &Job, models: &Path) -> Outcome {
             ))
         }
     }
+}
+
+/// The words said in `range` (ms) of audio track `track` of `video`, with the models in `models`,
+/// times from the file's start, spoken in `language` (the setting: a Whisper code or `auto`). For a
+/// short's captions; an error is logged detail, not for users. `each_word`: one segment per word
+/// (with its own time) instead of caption-line pieces.
+pub fn words(
+    video: &Path,
+    track: Option<usize>,
+    range: (u64, u64),
+    models: &Path,
+    language: &str,
+    each_word: bool,
+) -> Result<Vec<cues::Segment>, String> {
+    let threads = threads_for(std::thread::available_parallelism().map_or(1, |n| n.get()));
+    words_watched(video, track, range, models, language, each_word, threads, None)
+}
+
+/// [`words`] with `threads`, telling `watch` how far it is and stopping when it says so.
+#[allow(clippy::too_many_arguments)]
+pub fn words_watched(
+    video: &Path,
+    track: Option<usize>,
+    range: (u64, u64),
+    models: &Path,
+    language: &str,
+    each_word: bool,
+    threads: usize,
+    watch: Option<&Listening>,
+) -> Result<Vec<cues::Segment>, String> {
+    if !cpu_supported() || !model::installed(models) {
+        return Err("captions aren't available on this PC".into());
+    }
+    let audio = backsight_encode::media::read_speech_range(video, track, range)?;
+    // Without each word (a whole video's words for highlights) the standard model is enough and
+    // several times faster than the better ones.
+    let model = if each_word { model::whisper(models, true) } else { models.join(model::WHISPER.name) };
+    Ok(listen_to(video, &audio, models, &model, language, each_word, threads, watch)?
+        .into_iter()
+        .map(|s| cues::Segment { start_ms: s.start_ms + range.0, end_ms: s.end_ms + range.0, ..s })
+        .collect())
+}
+
+/// The words said in `audio` (mono at [`backsight_encode::media::SPEECH_RATE`], read from
+/// `video`), times from the start of `audio`. The models load once per call, so many short pieces
+/// put together (silence between) cost one load. `language` and `each_word` are as for [`words`].
+pub fn words_in(
+    video: &Path,
+    audio: &[f32],
+    models: &Path,
+    language: &str,
+    each_word: bool,
+) -> Result<Vec<cues::Segment>, String> {
+    let threads = threads_for(std::thread::available_parallelism().map_or(1, |n| n.get()));
+    listen_to(video, audio, models, &model::whisper(models, each_word), language, each_word, threads, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn listen_to(
+    video: &Path,
+    audio: &[f32],
+    models: &Path,
+    model: &Path,
+    language: &str,
+    each_word: bool,
+    threads: usize,
+    watch: Option<&Listening>,
+) -> Result<Vec<cues::Segment>, String> {
+    if !cpu_supported() || !model::installed(models) {
+        return Err("captions aren't available on this PC".into());
+    }
+    whisper::transcribe(
+        audio,
+        model,
+        &models.join(model::VAD.name),
+        language,
+        &whisper::prompt(video),
+        threads,
+        each_word,
+        watch,
+        || {},
+    )
+    .map_err(|e| match e {
+        whisper::Error::Model(e) | whisper::Error::Run(e) => e,
+    })
 }
 
 /// Writes `text` to `path` through `<path>.part`; never replaces a file already there.
@@ -228,6 +341,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_chosen_language_goes_to_the_captions_process() {
+        let job = Job { clip: "x.mp4".into(), track: None, language: "de".into() };
+        let args: Vec<_> =
+            command(Path::new("backsight.exe"), &job).get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, [CHILD_FLAG, "x.mp4", "last", "de"]);
+    }
+
+    #[test]
     fn captions_sit_next_to_the_clip() {
         assert_eq!(captions_path(Path::new(r"C:\v\Game 2026.mp4")), Path::new(r"C:\v\Game 2026.srt"));
         assert_eq!(captions_path(Path::new(r"C:\v\a.b.mkv")), Path::new(r"C:\v\a.b.srt"));
@@ -236,6 +357,7 @@ mod tests {
     #[test]
     fn at_most_two_threads_and_never_most_of_the_cpu() {
         assert_eq!([2, 4, 8, 12, 16, 32].map(threads_for), [1, 1, 2, 2, 2, 2]);
+        assert_eq!([2, 4, 8, 12, 16, 32].map(threads_waited_for), [2, 2, 4, 6, 8, 8]);
     }
 
     #[test]

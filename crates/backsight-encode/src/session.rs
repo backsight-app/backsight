@@ -172,7 +172,7 @@ impl VideoSession {
         fps: u32,
         global_header: bool,
     ) -> Result<Self> {
-        Self::open_with(encoder, values, (width, height), fps, global_header, None, Mode::Sdr)
+        Self::open_with(encoder, values, &[], (width, height), fps, global_header, None, Mode::Sdr)
     }
 
     /// Like [`Self::open`], but fails as FFmpeg does instead of retrying without B-frames: the
@@ -183,7 +183,7 @@ impl VideoSession {
         (width, height): (u32, u32),
         fps: u32,
     ) -> Result<Self> {
-        Self::open_with(encoder, values, (width, height), fps, false, None, Mode::Exact)
+        Self::open_with(encoder, values, &[], (width, height), fps, false, None, Mode::Exact)
     }
 
     /// A session fed with D3D11 textures on `device` (zero copy; see [`Self::takes_d3d11`]).
@@ -195,7 +195,7 @@ impl VideoSession {
         global_header: bool,
         device: D3d11Device,
     ) -> Result<Self> {
-        Self::open_with(encoder, values, size, fps, global_header, Some(device), Mode::Sdr)
+        Self::open_with(encoder, values, &[], size, fps, global_header, Some(device), Mode::Sdr)
     }
 
     /// HEVC Main 10 in limited-range BT.2020 PQ, fed with P010 textures on `device`, or with
@@ -211,7 +211,20 @@ impl VideoSession {
         if !encoder.hdr {
             return Err("HDR video requires NVIDIA NVENC HEVC".into());
         }
-        Self::open_with(encoder, values, size, fps, global_header, device, Mode::Hdr)
+        Self::open_with(encoder, values, &[], size, fps, global_header, device, Mode::Hdr)
+    }
+
+    /// Like [`Self::open`], with `extra` FFmpeg options set after the ones `values` map to (a
+    /// short's fixed rate cap and closed GOP, from `content/encoders.json`).
+    pub fn open_with_extra(
+        encoder: &VideoEncoder,
+        values: &EncoderOptions,
+        extra: &[(String, String)],
+        size: (u32, u32),
+        fps: u32,
+        global_header: bool,
+    ) -> Result<Self> {
+        Self::open_with(encoder, values, extra, size, fps, global_header, None, Mode::Sdr)
     }
 
     /// NVENC and AMF take D3D11 frames directly; Quick Sync takes QSV frames whose textures are
@@ -220,9 +233,11 @@ impl VideoSession {
         matches!(encoder.family.as_str(), "nvenc" | "amf" | "qsv")
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open_with(
         encoder: &VideoEncoder,
         values: &EncoderOptions,
+        extra: &[(String, String)],
         (width, height): (u32, u32),
         fps: u32,
         global_header: bool,
@@ -278,6 +293,7 @@ impl VideoSession {
             }
             let color = if hdr { HDR_COLOR } else { SDR_COLOR };
             opts.extend(color.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+            opts.extend(extra.iter().cloned());
             opts
         };
         let (ctx, sw_fmt) = match build(options(values)) {
@@ -583,7 +599,11 @@ unsafe fn write_sample(dst: *mut u8, fmt: ffi::AVSampleFormat, v: f32) {
 
 fn open(ctx: &mut AVCodecContext, mut opts: FfmpegOptions, global_header: bool) -> Result<()> {
     if global_header {
-        opts.push(("flags".into(), "+global_header".into()));
+        // One `flags` entry: a second would replace the first (`+cgop` from a short's profile).
+        match opts.iter_mut().find(|(k, _)| k == "flags") {
+            Some((_, v)) => v.push_str("+global_header"),
+            None => opts.push(("flags".into(), "+global_header".into())),
+        }
     }
     open_with_options(ctx, &opts)
 }

@@ -2,6 +2,64 @@
 
 Each release lists **Major** and **Minor** changes. Versions are `0.1.<build>`; the newest section is also the release's notes on the [Releases page](https://github.com/backsight-app/backsight/releases).
 
+## 0.1.22 - 2026-11-27
+
+### Major
+
+- Vertical clips can be tall (9:16), 4:5 or square: pick the shape on the Instant Replay page.
+- New Shorts page and Find highlights: Backsight listens to a long video and picks its best moments (loud moments, shouting, your markers and saved clips). Start it from a video in the Library, or switch on finding after each recording. It runs quietly in the background and works without AI.
+- Make shorts: tick the highlights you like, set their title, start and end, pick the shape and press **Make shorts**. Each one is cut from the video, cropped to a phone shape at full 1080 width and saved as an MP4 that YouTube Shorts, Instagram Reels and TikTok take. In the Library, **Make a short** does the same for any video, shorts get a **Short** badge and **Copy title**, and the work runs quietly while you are not recording. With captions on, shorts get their words in the picture and never start or end in the middle of a sentence; highlights start and end at a quiet moment.
+- Shorts follow the action: the picture glides to where things happen instead of always showing the middle (switch on the Shorts page). Mark your webcam once per game in the sheet, and tall shorts show it whole on top with the game below.
+- **What kind of video?** in the highlights sheet, remembered per game: first-person shooter, third-person or action, strategy or MOBA, sports or racing, talking or podcast, IRL or vlog, or other. Shooters keep the crosshair in view; for action, strategy and sports games the parts of the picture that never change (health bars, maps, buttons) are left out when following the action; talking and IRL videos follow faces, found by Windows' own face detector, and follow the action when no face is in view. The AI helper is told the kind, and never to pick a moment for a game's announcer or character voice lines.
+- Optional AI helper for highlights (Shorts page, off by default): connect Ollama or LM Studio on your PC, or an online service with your own key (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek). It reads only the words said, never your video, and suggests better picks with titles and descriptions to paste. An online service is asked only when you press **Ask**, after seeing how many words it gets; keys stay in Windows Credential Manager and are removed when Backsight is uninstalled.
+- AI helper is easy to set up for every service: one status line says where it stands (not installed, not running, needs a key, no model yet, ready, or exactly what went wrong), with one button for the next step: **Start** a helper on your PC, **Download** a model with a progress bar, **Get a key**. A helper started later is noticed without a restart. Wrong key, no credit, too many questions and a service having trouble each get their own message. The screen before connecting is three short lines.
+- Find highlights shows each step with a live line: listening ("12:30 of 33:50, about 8 min left"), loading the AI model, the AI writing its answer word by word, saving the picks. Time left comes from speeds measured on your PC. A step that gets nowhere for a minute says why; after three minutes the AI is asked once more, then Backsight keeps its own picks with a note, so it never waits forever. Closing the window leaves a small chip on the Library and Home that shows how far it is and opens it again.
+- AI helper on your PC: each model in the list says whether it fits your graphics card, about how long a 10-minute video takes (measured on your PC once used, else an estimate), whether its picks are quicker and simpler or slower and smarter, its download size and the memory it uses. **Best available** picks the smartest model that fits and leaves a tenth of the graphics card free for your game, preferring models Backsight knows answer well (it used to pick by name, so a small or coding model could win). **Test** measures the model's real speed on your PC. When a model doesn't fit, a button switches on Ollama's memory-saving settings after explaining what they change; **Undo** removes them.
+- A livelier window: status dots that pulse while working, counters that glide, progress bars, a tick when settings save, pages that ease in, a recording pulse in the side menu, key caps that light up on the Hotkeys page, and a small celebration for your first clip and first short. All of it stops when Windows is set to reduce animations.
+
+### Minor
+
+- New **Title on screen** switch (highlights sheet and Shorts page, off by default): shows a short's title large at the top for its first 3 seconds.
+- **Caption style** for shorts (Shorts page, with a moving preview of each): Bold, the big TikTok look with the word being said in yellow (new default), Word box, Subtitle bar or Classic.
+- Shorts captions no longer skip sentences: speech that got no words is listened to a second time.
+- Shorts still waiting when you quit are made the next time Backsight starts, and the highlights sheet keeps your titles, edges and ticks after a restart.
+- Shorts keep sound and picture in step, also when made from MPEG-TS or FLV files, and Backsight checks there is room on the drive before making one.
+- A recording split into parts is searched for highlights as one video, and clips saved during it count as highlights in the part that holds them.
+- Recordings still waiting to be searched when you quit are searched the next time Backsight starts.
+- Vertical clips and a newly saved clip's captions go first: finding highlights waits for them between its steps.
+- Find highlights also picks lively talk (laughs, fast back-and-forth) in videos that are mostly talking, like podcasts, without AI.
+- A long short gets a slightly lower bitrate so it stays under 300 MB, Instagram's limit.
+- When the graphics card can't make a short and your processor makes it instead, the sheet says so.
+- A short made from a clip that already has captions uses them, with your edits, instead of listening again.
+- A loud moment's short opens a few seconds before the action instead of 20 seconds early, so its title comes from the action too.
+- Shorts show their captions a few words at a time, timed word by word, so the words on screen are the ones being said; words said just outside the short no longer show.
+- Following the action in edited videos: the picture jumps with each new shot instead of sliding after it, keeps still in quick shots, and only moves when the action stays somewhere else for a second.
+- The highlights sheet: titles come from the first words said (with captions downloaded), else the game's name; **Play** plays just the picked part inside the sheet (or shows five pictures when the window can't play the file); a **Captions** switch, also on the Shorts page. In the Library, a short made from an AI helper's pick has **Copy title and description**. The Shorts page says game music can get a short claimed.
+- New **Spoken language** setting (Audio page, with captions): pick the language you speak instead of letting Backsight guess, which can go wrong on short or noisy clips. Captions, shorts, titles from the first words and finding highlights all use it.
+- Two optional bigger caption downloads on the Audio page: **Better captions** (190 MB) gets many more words and names right everywhere, about three times slower; **Best captions for shorts** (574 MB) is a little better again but slow, so it captions only shorts.
+- The captions download works behind a proxy set in Windows.
+- Captions in Arabic and Hebrew read right to left in vertical clips and shorts, Thai letters and emoji are never split across lines, and clips still waiting for captions when Backsight was closed get them at the next start.
+- Captions no longer start with a stray full stop.
+- Small local AI models that answer with just the moment (a few seconds) now get a whole short around it, starting on a sentence, instead of the answer counting as one that didn't make sense.
+- Pressing **Start** for Ollama shows "Starting…" while it gets ready (about 20 seconds) instead of a problem.
+- The AI helper's status check no longer fills the log with a line every few seconds.
+- The AI consent screen links each service's own data terms.
+- With the AI helper, a pick starts on its hook, the sentence that would make someone stop scrolling, when that sentence is said inside the pick.
+- With the AI helper, a long video keeps the picks of the parts that worked when one part fails, with a note saying so.
+- The AI helper reads long videos in 20-minute parts that overlap (by a minute, or by the short's length when that is longer), so a moment at the edge of a part isn't cut in two.
+- An AI helper that can't be reached is noticed at once, before Backsight spends minutes reading what was said.
+- One settings view per page: the Simple/Advanced switch is gone. Extra encoder options sit under **More options** on the Video page.
+- Backsight keeps its last five logs (was one), plus one log per highlights search.
+- Find highlights listens several times faster: it reads a whole video with the standard captions model (shorts keep the better ones), and a search you start yourself uses more of the processor.
+- After an Ollama model answers, Backsight says when only part of it fit on the graphics card and a smaller model would be faster.
+- Shorts' captions keep every word: "I got you" no longer loses "you", and numbers and words like "don't" said slowly stay whole. In all captions, words in braces survive and a line with an arrow (-->) in it is no longer lost.
+- Converting to MP4 no longer makes a "(2)" copy of a clip that was already converted, and a half-made vertical clip is cleaned up only when it is really Backsight's.
+- A library folder at the top of a drive (like `D:\`) no longer gives the window access to the whole drive.
+- Highlights found in recordings on a drive that isn't plugged in are kept.
+- When Windows refuses **Start with Windows**, a notification says so and only that switch goes back.
+- **Maximum bitrate** shows next to its VBR choice instead of inside More options.
+- Quitting while a clip's captions are being made no longer leaves the captions helper running for a few minutes, which could also make an update fail.
+
 ## 0.1.21 - 2026-11-20
 
 ### Major
@@ -13,6 +71,7 @@ Each release lists **Major** and **Minor** changes. Versions are `0.1.<build>`; 
 
 - Home keeps a note of any setting Backsight changed by itself until you dismiss it.
 - A recording started on a full drive no longer leaves an empty unfinished file behind.
+- Safer housekeeping: "Start with Windows" says when Windows refuses it, and a conversion to MP4 cut off at shutdown no longer makes a second copy.
 
 ## 0.1.20 - 2026-11-20
 

@@ -3,7 +3,7 @@
 //! the slim FFmpeg's own encoders; the others come from `tests/fixtures/media` (the slim build
 //! has no encoder for them), each a couple of seconds of `testsrc2` at 128x72, 10 fps.
 
-use backsight_encode::media::{preview, probe, read_speech, thumbnail};
+use backsight_encode::media::{preview, probe, read_speech, read_speech_range, thumbnail};
 use serde_json::Value;
 use std::{
     fs,
@@ -316,5 +316,24 @@ fn speech_keeps_a_late_track_in_time() {
     ffmpeg(&["-i", clip.to_str().unwrap(), "-map", "0", "-c", "copy", ts.to_str().unwrap()]);
     let from_ts = read_speech(&ts, Some(0)).unwrap();
     assert!(from_ts.len().abs_diff(early.len()) < 1_600, "{} vs {}", from_ts.len(), early.len());
+    // A part of the sound, read by seeking, lines up with the same part of the whole.
+    let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+    let first_sound = |s: &[f32]| s.iter().position(|x| x.abs() > 0.01).unwrap();
+    let late_starts = first_sound(&late);
+    let ts_late = read_speech(&ts, Some(1)).unwrap();
+    for (file, whole) in [(&clip, &late), (&ts, &ts_late)] {
+        let part = read_speech_range(file, Some(1), (250, 1_250)).unwrap();
+        assert_eq!(part.len(), 16_000, "{}: exactly 1 s", file.display());
+        let at = first_sound(whole);
+        assert!(first_sound(&part).abs_diff(at - 4_000) <= 160, "{}: the sound at the same time", file.display());
+        assert!(
+            (rms(&part[5_000..]) / rms(&whole[9_000..20_000]) - 1.0).abs() < 0.1,
+            "{}: the same sound",
+            file.display()
+        );
+    }
+    assert!(late_starts.abs_diff(8_000) < 1_000, "the late track starts near 0.5 s: {late_starts}");
+    let tail = read_speech_range(&clip, Some(0), (1_500, 9_000)).unwrap();
+    assert!(tail.len().abs_diff(early.len() - 24_000) < 400, "stops at the file's end: {}", tail.len());
     let _ = fs::remove_dir_all(&d);
 }

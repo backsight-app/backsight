@@ -16,6 +16,7 @@ Contents
   4. Rust crates
   5. JavaScript in Backsight's window
   6. NSIS (the installer)
+  7. Speech models (downloaded only when you press Download captions)
 
 This file is made by scripts/third-party-notices.ps1; don't edit it by hand.
 

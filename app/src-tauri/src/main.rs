@@ -5,12 +5,16 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod captions;
 mod cli;
+mod highlights;
 mod probe_child;
 mod report;
 mod respond;
 mod setup;
+mod shorts;
+mod titles;
 mod uiwatch;
 mod update;
 mod webview_check;
@@ -91,6 +95,8 @@ struct Engine {
     hud_queue: Mutex<Vec<Notice>>,
     /// The tray icon shows a recording.
     tray_recording: AtomicBool,
+    /// A recording is running (also with the dot hidden); read without the `replay` lock.
+    recording: AtomicBool,
     replay_save_busy: AtomicBool,
     quitting: AtomicBool,
     /// Setup speed tests running (`ReplayPause`): nothing starts replay until the last ends.
@@ -111,6 +117,8 @@ struct Engine {
     hotkeys_paused: AtomicBool,
     /// The recording dot is turned off in settings. Kept here so the polls don't read the file.
     hide_indicator: AtomicBool,
+    /// Where clips were saved in the running recording (ms), for its highlights (ADR 0018).
+    recording_saves: Mutex<Vec<u64>>,
 }
 
 #[derive(Default)]
@@ -560,6 +568,7 @@ fn start_recording(app: &AppHandle, cued: bool) -> (&'static str, String) {
     };
     match started {
         Ok(()) => {
+            lock(&engine.recording_saves).clear();
             let key = settings.hotkeys.get(&Action::ToggleRecording).filter(|k| !k.is_empty());
             (
                 "Recording started",
@@ -824,6 +833,7 @@ fn hud_recording(engine: &Engine, indicator: bool) -> Option<HudRecording> {
     let time = session
         .filter(|s| s.recording_error().is_none() && s.error().is_none())
         .and_then(ReplaySession::recording_time);
+    engine.recording.store(time.is_some(), Relaxed);
     Some(HudRecording {
         on: indicator && time.is_some(),
         seconds: time.map_or(0.0, |t| t.as_secs_f64()),
@@ -1214,13 +1224,20 @@ fn set_mic_key(engine: &Engine, down: bool) {
 /// thread of its own: quitting waits only for the finish, never for a conversion.
 fn finish_recording(app: AppHandle, stopping: backsight_engine::session::Stopping) -> impl FnOnce() + Send + 'static {
     let saving = backsight_engine::shutdown::saving();
+    // Taken now: a recording started while this one finishes clears the list.
+    let saves = std::mem::take(&mut *lock(&app.state::<Engine>().recording_saves));
     move || {
         let (title, body, saved) = stopped_notice(stopping.finish());
-        let mkvs = mark_for_mp4(saved);
+        backsight_engine::highlights::note_recording(&saved, &saves);
+        highlights::will_find(&saved);
+        let mkvs = mark_for_mp4(saved.clone());
         drop(saving); // the conversion resumes at the next start, so it never holds shutdown
         let _ = app.emit("library-changed", ());
         notify(&app, title, &body);
-        std::thread::spawn(move || convert_to_mp4(&app, &mkvs));
+        std::thread::spawn(move || {
+            convert_to_mp4(&app, &mkvs);
+            highlights::after_recording(&app, &saved);
+        });
     }
 }
 
@@ -1236,10 +1253,12 @@ fn mark_for_mp4(saved: Vec<PathBuf>) -> Vec<PathBuf> {
 
 /// Makes a clip's vertical copy on its own thread (ADR 0015): never waited for by the next save
 /// or by quitting (the next start picks it up again), and says when it is there. With captions on,
-/// the clip it is made from is captioned first and the captions are burned into the picture.
+/// the clip it is made from is captioned first and the captions are burned into the picture. It
+/// takes the heavy-job turn before shorts and finding highlights (decision 11).
 fn make_vertical(app: &AppHandle, job: vertical::Job, settings: Settings) {
     let app = app.clone();
     std::thread::spawn(move || {
+        let _turn = highlights::vertical_turn(|| app.state::<Engine>().quitting.load(Relaxed));
         let (title, body) = match job.run(&settings, |source| captions::wait_for(source, &settings)) {
             Ok(path) => ("Vertical clip saved", in_library(&path.file_name().unwrap_or_default().to_string_lossy())),
             // Quitting leaves the job for the next start, so there's nothing to tell.
@@ -1707,7 +1726,11 @@ fn on_hotkey(app: &AppHandle, action: Action) {
                 let earlier = kept_to_save(&mut replay.before_move, running);
                 let prepared = match (&replay.session, &replay.start_error) {
                     _ if replay.starting => Err("Instant Replay is still starting. Try again in a moment.".into()),
-                    (Some(s), _) => s.prepare_clip(),
+                    (Some(s), _) => s.prepare_clip().inspect(|_| {
+                        if let Some(at) = s.recording_now() {
+                            lock(&engine.recording_saves).push(at.as_millis() as u64);
+                        }
+                    }),
                     (None, Some(e)) => Err(e.clone()),
                     (None, None) => Err("Instant Replay is off. Turn it on to save a clip.".into()),
                 };
@@ -1831,7 +1854,13 @@ fn restart_needed(old: &Settings, new: &Settings) -> (bool, bool) {
         (v.split_minutes, v.remux_to_mp4) = (0, false);
         v
     };
-    let session = old.replay != new.replay
+    // The clip shapes are read when a clip is saved, not by the session.
+    let replay = |s: &Settings| {
+        let mut r = s.replay.clone();
+        (r.clip_shape, r.tall_shape) = (String::new(), String::new());
+        r
+    };
+    let session = replay(old) != replay(new)
         || old.general.video_folder != new.general.video_folder
         || replay_video(old) != replay_video(new)
         || old.audio != new.audio
@@ -1848,7 +1877,7 @@ fn get_settings() -> Result<Settings, String> {
 
 /// Saves the file and returns at once; the engine catches up in the background (`apply_saved`).
 #[tauri::command(async)]
-fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+fn save_settings(app: AppHandle, mut settings: Settings) -> Result<(), String> {
     let engine = app.state::<Engine>();
     let _file = lock(&engine.settings_file);
     if engine.quitting.load(Relaxed) {
@@ -1867,16 +1896,39 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
             "Backsight didn't save, so your settings file is kept as it is. Fix or delete it, then try again. ({e})"
         )
     })?;
-    settings.save().map_err(|e| e.to_string())?;
+    // The Run key first: if Windows refuses it, the rest is saved with the switch as it was, so the
+    // next start doesn't quietly turn it back off and later saves still work.
+    let mut autostart = old.general.start_with_windows != settings.general.start_with_windows;
+    let mut refused = None;
+    if autostart && let Err(e) = backsight_engine::autostart::set(settings.general.start_with_windows) {
+        settings.general.start_with_windows = old.general.start_with_windows;
+        autostart = false;
+        refused = Some(e);
+    }
+    if let Err(e) = settings.save() {
+        if autostart {
+            let _ = backsight_engine::autostart::set(old.general.start_with_windows);
+        }
+        return Err(e.to_string());
+    }
     engine.hide_indicator.store(!settings.general.recording_indicator, Relaxed);
     allow_library_files(&app, &settings); // before returning: the Library reloads after a save
-    let autostart = (old.general.start_with_windows != settings.general.start_with_windows)
-        .then_some(settings.general.start_with_windows);
-    if lock(&engine.to_apply).offer(settings) {
+    if let Some(e) = refused {
+        // Only the switch, so no other edit is undone; a notification, as the next save clears the status.
+        let _ = app.emit("start-with-windows", settings.general.start_with_windows);
+        notify(&app, "Couldn't change Start with Windows", &e);
+        offer_saved(&app, settings);
+        return Err(e);
+    }
+    offer_saved(&app, settings);
+    Ok(())
+}
+
+fn offer_saved(app: &AppHandle, settings: Settings) {
+    if lock(&app.state::<Engine>().to_apply).offer(settings) {
         let app = app.clone();
         std::thread::spawn(move || apply_saved(&app));
     }
-    autostart.map_or(Ok(()), backsight_engine::autostart::set)
 }
 
 /// Saves settings the engine changed by itself (a lighter setting) the way the window does, and
@@ -1996,12 +2048,28 @@ fn allow_library_files(app: &AppHandle, settings: &Settings) {
     for dir in library_dirs(settings).into_iter().chain([library::cache_dir().ok()]).flatten() {
         // Tauri matches the file's real path (case as on disk, mapped drives as UNC, links
         // resolved), so grant that too; the folder as written covers one created later.
-        for dir in [std::fs::canonicalize(&dir).ok(), Some(dir)].into_iter().flatten() {
-            if let Err(e) = scope.allow_directory(&dir, true) {
-                tracing::warn!("the window can't show files in {}: {e}", dir.display());
+        let real = std::fs::canonicalize(&dir).ok();
+        // Judged once for both: a junction or mapped drive can make a folder a drive root.
+        let tree = whole_tree(&dir) && real.as_deref().is_none_or(whole_tree);
+        for dir in [real, Some(dir)].into_iter().flatten() {
+            // A drive root: only its own files and its game folders' (what the Library reads).
+            // shortcut: every file directly in a root's folders is readable, not just clips; fine
+            // while that drive holds your own files.
+            let games = (!tree).then(|| std::fs::read_dir(&dir)).and_then(Result::ok).into_iter().flatten().flatten();
+            let games = games.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path());
+            for dir in std::iter::once(dir.clone()).chain(games) {
+                if let Err(e) = scope.allow_directory(&dir, tree) {
+                    tracing::warn!("the window can't show files in {}: {e}", dir.display());
+                }
             }
         }
     }
+}
+
+/// Whether the window may read everything under the library folder `dir`: not when it is a
+/// drive root (`D:\`, `\\server\share`), which would hand it the whole drive.
+fn whole_tree(dir: &std::path::Path) -> bool {
+    dir.parent().is_some()
 }
 
 /// Connected monitors for the Video page; "Main monitor" is added by the page.
@@ -2026,11 +2094,16 @@ fn load_settings() -> Result<Settings, String> {
 
 /// Every saved video and screenshot, newest first. The first scan of new files reads each one.
 #[tauri::command]
-async fn list_library() -> Result<Library, String> {
+async fn list_library(app: AppHandle) -> Result<Library, String> {
     let settings = load_settings()?;
     let cache = library::cache_dir()?;
     let [videos, shots] = library_dirs(&settings);
-    spawn_blocking(move || library::scan(videos.as_deref(), shots.as_deref(), &cache)).await.map_err(|e| e.to_string())
+    spawn_blocking(move || {
+        allow_library_files(&app, &settings); // a game folder made since, under a drive root
+        library::scan(videos.as_deref(), shots.as_deref(), &cache)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The hover preview MP4 of a library video; a second or two the first time.
@@ -2439,6 +2512,8 @@ fn shut_down(engine: &Engine) {
     // First: a job woken by `captions::stop` must already see that Backsight is quitting.
     vertical::stopping();
     captions::stop();
+    highlights::stop();
+    shorts::stop();
     let stopping = {
         let _apply = lock(&engine.apply);
         let mut replay = lock(&engine.replay);
@@ -2448,7 +2523,10 @@ fn shut_down(engine: &Engine) {
         stopping
     };
     if let Some(stopping) = stopping {
-        mark_for_mp4(stopped_notice(stopping.finish()).2);
+        let saved = stopped_notice(stopping.finish()).2;
+        backsight_engine::highlights::note_recording(&saved, &std::mem::take(&mut *lock(&engine.recording_saves)));
+        highlights::will_find(&saved);
+        mark_for_mp4(saved);
     }
     // A stopped recording or a clip may still be finishing (faststart, the marker copy):
     // the process ends after this, which would cut its file off.
@@ -2494,6 +2572,36 @@ fn main() {
             captions::download_captions,
             captions::stop_captions_download,
             captions::remove_captions,
+            highlights::find_highlights,
+            highlights::highlights_for,
+            highlights::highlights_ready,
+            highlights::highlights_running,
+            highlights::cancel_highlights,
+            highlights::open_highlights_source,
+            ai::ai_status,
+            ai::ai_start,
+            ai::ai_download,
+            ai::ai_download_stop,
+            ai::ai_open_site,
+            ai::ai_test,
+            ai::ai_models,
+            ai::ai_memory_saving,
+            ai::ai_set_memory_saving,
+            ai::ai_set_key,
+            ai::ai_forget_key,
+            ai::ai_preview,
+            shorts::make_shorts,
+            shorts::shorts_status,
+            shorts::cancel_shorts,
+            shorts::save_sheet,
+            shorts::sheet_for,
+            shorts::open_short,
+            shorts::facecam_for,
+            shorts::set_facecam,
+            shorts::set_video_kind,
+            shorts::video_still,
+            titles::first_words,
+            titles::stop_first_words,
             list_monitors,
             list_library,
             library_preview,
@@ -2596,6 +2704,8 @@ fn main() {
             }
             tray.build(app)?;
             captions::start(app.handle());
+            highlights::start(app.handle());
+            shorts::start(app.handle());
             // Start with Windows passes --minimized: only the tray icon then. An update starts the
             // new copy with the old one's arguments; its window opens anyway, so the update shows.
             let updated = update::first_start_of(&app.package_info().version.to_string());
@@ -2752,6 +2862,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drive_root_as_library_folder_never_opens_the_whole_drive() {
+        for root in [r"D:\", r"\\?\D:\", r"\\server\share\", r"\\?\UNC\server\share"] {
+            assert!(!whole_tree(std::path::Path::new(root)), "{root}");
+        }
+        for folder in [r"D:\Clips", r"\\?\D:\Clips", r"\\server\share\Clips"] {
+            assert!(whole_tree(std::path::Path::new(folder)), "{folder}");
+        }
+    }
 
     #[test]
     fn push_to_talk_release_reaches_the_gate_while_replay_is_locked() {
@@ -3073,6 +3193,8 @@ mod tests {
         // Recording-only fields keep the replay buffer.
         new.video.split_minutes += 5;
         new.video.remux_to_mp4 = !new.video.remux_to_mp4;
+        new.replay.clip_shape = "both".into();
+        new.replay.tall_shape = "1:1".into();
         assert_eq!(restart_needed(&old, &new), (false, false));
 
         new.replay.length_seconds += 30;

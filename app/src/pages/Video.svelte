@@ -123,7 +123,6 @@
     <section class="card">
       <header>
         <h2>{encoder.label} settings</h2>
-        {#if !app.advanced}<p>Switch to Advanced to see every option.</p>{/if}
       </header>
       <OptionList
         options={videoOptions(encoder).filter((option) => !(v.hdr && hdrCompatible && option.id === "profile"))}
@@ -156,23 +155,21 @@
     <Row term="capture-cursor">
       <Toggle label="Show cursor" checked={v.capture_cursor} onchange={(x) => (v.capture_cursor = x)} />
     </Row>
-    {#if app.advanced}
-      <Row term="file-splitting">
-        <label class="number">
-          <input
-            type="number"
-            min={split.min}
-            max={split.max}
-            value={v.split_minutes}
-            aria-label="Split recordings every"
-            onchange={(e) => {
-              v.split_minutes = Math.max(split.min, Math.min(split.max, Math.round(Number(e.currentTarget.value) || 0)));
-              e.currentTarget.value = String(v.split_minutes); // a clamp to the same value doesn't redraw
-            }}
-          />
-          <span class="unit">min</span>
-        </label>
-      </Row>
-    {/if}
+    <Row term="file-splitting">
+      <label class="number">
+        <input
+          type="number"
+          min={split.min}
+          max={split.max}
+          value={v.split_minutes}
+          aria-label="Split recordings every"
+          onchange={(e) => {
+            v.split_minutes = Math.max(split.min, Math.min(split.max, Math.round(Number(e.currentTarget.value) || 0)));
+            e.currentTarget.value = String(v.split_minutes); // a clamp to the same value doesn't redraw
+          }}
+        />
+        <span class="unit">min</span>
+      </label>
+    </Row>
   </section>
 </div>

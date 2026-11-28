@@ -8,7 +8,7 @@ use std::{
     process::Child,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         mpsc,
     },
     thread,
@@ -22,16 +22,20 @@ const LIMIT: Duration = Duration::from_secs(15 * 60);
 
 /// The kill limit for `clip`: a long clip of talking may need longer than [`LIMIT`].
 fn limit_for(clip: &std::path::Path) -> Duration {
-    limit(backsight_encode::media::probe(clip).ok().and_then(|i| i.duration_ms).map(Duration::from_millis))
+    let better = crate::model::dir().is_ok_and(|d| crate::model::has(&d, &crate::model::BETTER));
+    limit(backsight_encode::media::probe(clip).ok().and_then(|i| i.duration_ms).map(Duration::from_millis), better)
 }
 
-fn limit(length: Option<Duration>) -> Duration {
-    LIMIT.max(length.unwrap_or_default() * 2)
+/// `better`: Better captions (small) are there, which take about three times as long as base.
+fn limit(length: Option<Duration>, better: bool) -> Duration {
+    LIMIT.max(length.unwrap_or_default() * if better { 6 } else { 2 })
 }
 
 pub struct Queue {
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
     stop: Arc<AtomicBool>,
+    /// Jobs waiting or running.
+    pending: Arc<AtomicUsize>,
 }
 
 impl Queue {
@@ -43,28 +47,43 @@ impl Queue {
     ) -> Self {
         let (tx, rx) = mpsc::channel::<Job>();
         let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
+        let pending = Arc::new(AtomicUsize::new(0));
+        let (stopped, left) = (stop.clone(), pending.clone());
         let worker = thread::Builder::new().name("captions".into()).spawn(move || {
             for job in rx {
                 if stopped.load(Relaxed) {
                     break;
                 }
                 let outcome = run_child(&spawn, &job, &stopped, limit_for(&job.clip));
+                left.fetch_sub(1, Relaxed);
                 done(&job, outcome);
             }
         });
         if let Err(e) = worker {
             tracing::warn!("captions: no worker thread, captions are off: {e}");
         }
-        Queue { jobs: Mutex::new(Some(tx)), stop }
+        Queue { jobs: Mutex::new(Some(tx)), stop, pending }
     }
 
     /// Adds a clip; ignored after [`Queue::stop`] (or without a worker), then `false`.
     pub fn push(&self, job: Job) -> bool {
-        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|tx| tx.send(job).is_ok())
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        // Counted before sending, so the worker never takes one off that wasn't counted.
+        self.pending.fetch_add(1, Relaxed);
+        let sent = jobs.as_ref().is_some_and(|tx| tx.send(job).is_ok());
+        if !sent {
+            self.pending.fetch_sub(1, Relaxed);
+        }
+        sent
     }
 
-    /// Kills the running captions process and forgets the clips still waiting.
+    /// Whether clips are waiting for their captions or one is being captioned (finding highlights
+    /// lets them go first, decision 2). Always `false` after [`Queue::stop`].
+    pub fn busy(&self) -> bool {
+        !self.stop.load(Relaxed) && self.pending.load(Relaxed) > 0
+    }
+
+    /// Asks the worker to kill the running captions process (within 100 ms) and forgets the clips still waiting.
     pub fn stop(&self) {
         self.stop.store(true, Relaxed);
         self.jobs.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -137,13 +156,16 @@ mod tests {
             |j: &Job| fake(Some(if j.clip.ends_with("b.mp4") { "error: Try again." } else { "ok" })),
             move |j: &Job, o| tx.send((j.clip.clone(), o)).unwrap(),
         );
+        assert!(!q.busy());
         for name in ["a", "b", "c"] {
             q.push(job(name));
         }
+        assert!(q.busy(), "clips waiting for their captions");
         let got: Vec<_> = (0..3).map(|_| rx.recv_timeout(Duration::from_secs(20)).unwrap()).collect();
         assert_eq!(got[0], (job("a").clip, Outcome::Written(r"C:\v\a.srt".into())));
         assert_eq!(got[1], (job("b").clip, Outcome::Failed("Try again.".into())));
         assert_eq!(got[2].0, job("c").clip);
+        assert!(!q.busy(), "all done");
     }
 
     #[test]
@@ -166,9 +188,10 @@ mod tests {
 
     #[test]
     fn a_long_clip_gets_twice_its_length_and_an_unreadable_one_the_usual_limit() {
-        assert_eq!(limit(None), LIMIT);
-        assert_eq!(limit(Some(Duration::from_secs(60))), LIMIT);
-        assert_eq!(limit(Some(Duration::from_secs(20 * 60))), Duration::from_secs(40 * 60));
+        assert_eq!(limit(None, false), LIMIT);
+        assert_eq!(limit(Some(Duration::from_secs(60)), true), LIMIT);
+        assert_eq!(limit(Some(Duration::from_secs(20 * 60)), false), Duration::from_secs(40 * 60));
+        assert_eq!(limit(Some(Duration::from_secs(20 * 60)), true), Duration::from_secs(120 * 60));
         assert_eq!(limit_for(std::path::Path::new(r"C:\no\such\clip.mp4")), LIMIT);
     }
 

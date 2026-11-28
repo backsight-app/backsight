@@ -16,6 +16,7 @@ Contents
   4. Rust crates
   5. JavaScript in Backsight's window
   6. NSIS (the installer)
+  7. Speech models (downloaded only when you press Download captions)
 
 This file is made by scripts/third-party-notices.ps1; don't edit it by hand.
 
@@ -10594,3 +10595,48 @@ SPECIAL EXCEPTION FOR LZMA COMPRESSION MODULE
 ---------------------------------------------
 
 Igor Pavlov and Amir Szekely, the authors of the LZMA compression module for NSIS, expressly permit you to statically or dynamically link your code (or bind by name) to the files from the LZMA compression module for NSIS without subjecting your linked code to the terms of the Common Public license version 1.0. Any modifications or additions to files from the LZMA compression module for NSIS, however, are subject to the terms of the Common Public License version 1.0.
+
+
+========================================================================
+7. Speech models (downloaded only when you press Download captions)
+========================================================================
+
+Captions are made on this PC with speech models that are not in the installer. Pressing
+Download captions (or Better captions / Best captions for shorts) on the Audio page downloads
+them, unchanged, from a release of Backsight's own GitHub repository
+(https://github.com/backsight-app/backsight/releases/tag/captions-model-1) into
+%APPDATA%\Backsight\models:
+
+  ggml-base-q5_1.bin, ggml-small-q5_1.bin, ggml-large-v3-turbo-q5_0.bin
+    OpenAI's Whisper models (https://github.com/openai/whisper), converted and quantized
+    for whisper.cpp by its authors (https://huggingface.co/ggerganov/whisper.cpp).
+  ggml-silero-v6.2.0.bin
+    Silero VAD (https://github.com/snakers4/silero-vad), converted for whisper.cpp
+    (https://huggingface.co/ggml-org/whisper-vad).
+
+All are under the MIT license:
+
+  Whisper: Copyright (c) 2022 OpenAI
+  whisper.cpp and its conversions: Copyright (c) 2023-2026 The ggml authors
+  Silero VAD: Copyright (c) 2020-present Silero Team
+
+Also inside Backsight's captions engine (whisper.cpp, see the whisper-rs-sys crate above):
+ggml/src/ggml-cpu/ops.cpp includes code that is MIT licensed,
+Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng.
+
+The MIT license, as it applies to each of the above:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+and associated documentation files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

@@ -85,6 +85,22 @@
   FileClose $R9
 !macroend
 
+!macro NSIS_HOOK_PREUNINSTALL
+  ; The optional AI helper's keys live in Windows Credential Manager, not in a file: a real
+  ; uninstall removes them (while backsight.exe is still there). An update installs over the old
+  ; copy without running the uninstaller, so they stay; an uninstaller started with /UPDATE keeps
+  ; them too. This hook runs before the uninstaller's own "Backsight is still
+  ; open" check, so that check runs here first: keys are never removed by an uninstall that stops.
+  ${If} $UpdateMode <> 1
+  ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    !insertmacro BacksightRequireQuit
+    Push $0
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --forget-keys' $0
+    DetailPrint "AI helper keys removed (exit code $0)"
+    Pop $0
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTUNINSTALL
   ; An update keeps its shortcuts; an uninstall removes this one too.
   ${If} $UpdateMode <> 1

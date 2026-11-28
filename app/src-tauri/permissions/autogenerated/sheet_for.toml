@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sheet-for"
+description = "Enables the sheet_for command without any pre-configured scope."
+commands.allow = ["sheet_for"]
+
+[[permission]]
+identifier = "deny-sheet-for"
+description = "Denies the sheet_for command without any pre-configured scope."
+commands.deny = ["sheet_for"]

@@ -30,7 +30,8 @@
   "replay": {
     "enabled": true,
     "length_seconds": 120,
-    "clip_shape": "wide"
+    "clip_shape": "wide",
+    "tall_shape": "9:16"
   },
   "audio": {
     "encoder": "aac",
@@ -40,6 +41,7 @@
     "game_audio_only": false,
     "separate_tracks": false,
     "captions": false,
+    "captions_language": "auto",
     "encoder_options": {}
   },
   "screenshot": {
@@ -63,5 +65,16 @@
   },
   "setup": {
     "done": false
+  },
+  "shorts": {
+    "after_recording": false,
+    "length_s": 30,
+    "ai_provider": "off",
+    "ai_model": "",
+    "ai_address": "",
+    "follow_action": true,
+    "captions": null,
+    "title_on_screen": false,
+    "caption_style": "bold"
   }
 }

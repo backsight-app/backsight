@@ -6,6 +6,8 @@
   import mark from "../../../assets/brand/backsight-mark.svg";
   import Kbd from "../lib/components/Kbd.svelte";
   import OverlayClashes from "../lib/components/OverlayClashes.svelte";
+  import ProgressBar from "../lib/components/ProgressBar.svelte";
+  import StatusDot from "../lib/components/StatusDot.svelte";
   import Term from "../lib/components/Term.svelte";
   import { fixCompatibility, formatDuration, vendorLabel, videoEncoder } from "../lib/content";
   import { ACTIONS } from "../lib/hotkeys";
@@ -165,6 +167,7 @@
         <p>Backsight couldn't check your PC, so it keeps its usual settings.</p>
       {:else if !check}
         <p class="muted" role="status">Checking your graphics card. This takes a few seconds…</p>
+        <ProgressBar label="Checking your graphics card" width="min(320px, 100%)" />
         {#if slow}
           <p class="note">
             This is taking longer than usual. You can start now: Backsight uses its usual settings and finishes the check
@@ -189,6 +192,7 @@
         {/if}
         {#if tuning}
           <p class="muted" role="status">Testing how fast your PC records. This takes a few seconds…</p>
+          <ProgressBar label="Testing how fast your PC records" width="min(320px, 100%)" />
         {:else if tuned && videoNow() === tunedAt}
           {#if lighter}
             <div class="actions" role="status">
@@ -226,7 +230,7 @@
     <section>
       <h2>2. Hotkeys</h2>
       {#if !check && !failed}
-        <p class="muted">Checking your hotkeys…</p>
+        <p class="muted busy-line"><StatusDot state="working" />Checking your hotkeys…</p>
       {:else if check && (swapped || clashes.length)}
         <OverlayClashes {clashes} {onswap} />
       {:else}
@@ -252,6 +256,11 @@
 </div>
 
 <style>
+  .busy-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
   .backdrop {
     position: fixed;
     inset: 0;

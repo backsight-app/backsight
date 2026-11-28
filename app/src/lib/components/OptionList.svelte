@@ -1,8 +1,7 @@
 <script lang="ts">
   // Renders catalog options (content/encoders.json) for one encoder.
   import { isVisible, resolved, type OptionDef } from "../content";
-  import { app } from "../settings.svelte";
-  import Row from "./Row.svelte";
+    import Row from "./Row.svelte";
   import Select from "./Select.svelte";
   import Toggle from "./Toggle.svelte";
 
@@ -15,7 +14,9 @@
   }: { options: OptionDef[]; store: Record<string, any>; key: string; limits?: Record<string, number> } = $props();
 
   const values = $derived(resolved(options, store[key]));
-  const shown = $derived(options.filter((o) => isVisible(o, values, app.advanced)));
+  const shown = $derived(options.filter((o) => isVisible(o, values)));
+  const main = $derived(shown.filter((o) => !o.advanced));
+  const more = $derived(shown.filter((o) => o.advanced));
 
   function set(id: string, value: any) {
     (store[key] ??= {})[id] = value;
@@ -27,7 +28,8 @@
   }
 </script>
 
-{#each shown as opt (opt.id)}
+{#snippet rows(list: OptionDef[])}
+{#each list as opt (opt.id)}
   <Row term={opt.glossary} label={opt.label} note={opt.id in limits ? (opt.limitedNote ?? "") : ""}>
     {#if opt.kind === "select"}
       <Select name={opt.id} label={opt.label} value={values[opt.id]} choices={opt.choices ?? []} onchange={(v) => set(opt.id, v)} />
@@ -55,8 +57,31 @@
     {/if}
   </Row>
 {/each}
+{/snippet}
+
+{@render rows(main)}
+{#if more.length}
+  <details class="more">
+    <summary>More options</summary>
+    {@render rows(more)}
+  </details>
+{/if}
 
 <style>
+  .more > summary {
+    cursor: pointer;
+    padding: 12px 16px;
+    border-top: 1px solid var(--border);
+    color: var(--text-dim);
+    font-weight: 600;
+  }
+  .more > summary:hover {
+    color: var(--text);
+  }
+  .more > summary:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 2px var(--focus);
+  }
   .hint {
     font-size: 12px;
     color: var(--text-faint);

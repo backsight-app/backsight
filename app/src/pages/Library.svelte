@@ -14,7 +14,10 @@
     type Library, type LibraryItem, type Preset, type Tab,
   } from "../lib/library";
   import { app } from "../lib/settings.svelte";
-  import { ask } from "@tauri-apps/plugin-dialog";
+  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import HighlightsDialog from "../lib/components/HighlightsDialog.svelte";
+  import HighlightsReady from "../lib/components/HighlightsReady.svelte";
+  import { isShort, madeDescription, pick, shortTitle } from "../lib/highlights.svelte";
 
   const tabs: { id: Tab; label: string; one: string; many: string }[] = [
     { id: "all", label: "All", one: "item", many: "items" },
@@ -24,6 +27,8 @@
 
   // $state.raw: thousands of items must not become deep reactive proxies.
   let lib = $state.raw<Library | null>(null);
+  // Files that arrived with the latest refresh, not the first load: they glow for a moment.
+  let fresh = $state.raw(new Set<string>());
   let error = $state("");
   let loadedAt = $state(Date.now());
   let tab = $state<Tab>("all");
@@ -49,6 +54,8 @@
     try {
       const l = isTauri() || !import.meta.env.DEV ? await invoke<Library>("list_library") : await import("../lib/library-mock").then((m) => m.mockLibrary());
       if (mine !== seq) return; // a newer refresh is already on its way
+      const before = lib && new Set(lib.items.map((i) => i.path));
+      fresh = new Set(before ? l.items.filter((i) => !before.has(i.path)).map((i) => i.path) : []);
       lib = { ...l, items: [...l.items].sort((a, b) => b.created_ms - a.created_ms) };
       if (isTauri()) invoke<[number, number]>("recovered_originals", { remove: false }).then((o) => (originals = o), () => {});
       loadedAt = Date.now();
@@ -105,8 +112,36 @@
   let pending: HTMLElement | null = null;
   let timer: ReturnType<typeof setTimeout>;
   let listEl = $state<HTMLElement>();
-  let menu = $state.raw<{ item: LibraryItem | null; opener: HTMLElement; point?: DOMRect } | null>(null);
-  let viewer = $state.raw<{ item: LibraryItem; src: string; opener: HTMLElement } | null>(null);
+  // `description`: a short's, from the AI helper's pick, for Copy title and description.
+  let menu = $state.raw<{ item: LibraryItem | null; opener: HTMLElement; point?: DOMRect; description?: string } | null>(null);
+  let viewer = $state.raw<{ item: LibraryItem; src: string; opener: HTMLElement; startMs?: number } | null>(null);
+  // The video whose highlights are shown; Home's and the Shorts page's Pick ask through `pick`.
+  let highlightsOf = $state<string | null>(null);
+  // "Make a short": the sheet with one row and no search.
+  let manual = $state<{ duration_ms: number } | undefined>(undefined);
+  $effect(() => {
+    if (pick.path) {
+      manual = undefined;
+      highlightsOf = pick.path;
+      pick.path = null;
+    }
+  });
+  // Highlights need a video long enough to hold more than one.
+  const MIN_HIGHLIGHTS_MS = 60_000;
+  async function findInFile() {
+    if (!isTauri()) return (highlightsOf = String.raw`C:\Users\Player\Videos\Podcast.mp4`);
+    const file = await open({ title: "Find highlights in a video", filters: [{ name: "Videos", extensions: ["mp4", "mkv", "mov", "webm", "ts", "flv"] }] });
+    if (typeof file === "string") {
+      manual = undefined;
+      highlightsOf = file;
+    }
+  }
+  // From the highlights list: the viewer at that moment, or the default player for a file outside the Library.
+  function playAt(path: string, startMs: number) {
+    const item = lib?.items.find((i) => i.path === path);
+    const opener = listEl ?? document.body;
+    run(() => (item ? view(item, opener, startMs) : isTauri() ? invoke("open_highlights_source", { path }) : nativeAction("open", path)));
+  }
   let dialog = $state<HTMLDialogElement>();
   let mediaError = $state(false);
   let feedback = $state("");
@@ -117,9 +152,10 @@
     menu = null;
   }
 
-  function showMenu(item: LibraryItem | null, opener: HTMLElement, point?: DOMRect) {
+  async function showMenu(item: LibraryItem | null, opener: HTMLElement, point?: DOMRect) {
     dismiss();
-    menu = { item, opener, point };
+    const description = item && isShort(item.name) ? await madeDescription(item.path) : "";
+    menu = { item, opener, point, description };
   }
 
   function context(e: MouseEvent) {
@@ -161,11 +197,11 @@
     })();
   }
 
-  async function view(item: LibraryItem, opener: HTMLElement) {
+  async function view(item: LibraryItem, opener: HTMLElement, startMs?: number) {
     const path = await nativeAction("view", item.path);
     mediaError = false;
     if (!path) throw new Error("Backsight couldn't find this file.");
-    viewer = { item, src: thumbSrc(path), opener };
+    viewer = { item, src: thumbSrc(path), opener, startMs };
     await tick();
     dialog?.showModal();
   }
@@ -197,10 +233,11 @@
     return navigator.clipboard.write([new ClipboardItem({ "image/png": imageBlob(item) })]);
   }
 
-  function menuActions(item: LibraryItem | null, opener: HTMLElement) {
+  function menuActions(item: LibraryItem | null, opener: HTMLElement, description = "") {
     if (!item) return [
       { label: "Refresh", run: load },
       ...(lib?.video_dir ? [{ label: "Open clips folder", run: () => run(() => nativeAction("clips")) }] : []),
+      { label: "Find highlights in a file…", run: () => run(findInFile) },
       ...(lib?.screenshot_dir ? [{ label: "Open screenshots folder", run: () => run(() => nativeAction("screenshots")) }] : []),
       ...(active.length ? [{ label: "Clear filters", run: () => (filters = noFilters()) }] : []),
       ...(originals[0] ? [{ label: `Remove damaged originals (${formatBytes(originals[1])})`, run: () => void removeOriginals().catch((e) => (feedback = String(e))) }] : []),
@@ -209,6 +246,11 @@
     const readable = video || item.thumbnail === item.path; // an HDR shot's thumbnail is a JPEG copy
     return [
       ...(!viewer && readable ? [{ label: video ? "Play" : "View", run: () => run(() => view(item, opener)) }] : []),
+      ...(video && (item.duration_ms ?? 0) >= MIN_HIGHLIGHTS_MS ? [{ label: "Find highlights", run: () => { dialog?.close(); manual = undefined; highlightsOf = item.path; } }] : []),
+      ...(video && item.duration_ms && !isShort(item.name) ? [{ label: "Make a short", run: () => { dialog?.close(); manual = { duration_ms: item.duration_ms! }; highlightsOf = item.path; } }] : []),
+      ...(isShort(item.name) ? [description
+        ? { label: "Copy title and description", run: () => run(() => navigator.clipboard.writeText(`${shortTitle(item.name)}\n\n${description}`), "Title and description copied.") }
+        : { label: "Copy title", run: () => run(() => navigator.clipboard.writeText(shortTitle(item.name)), "Title copied.") }] : []),
       { label: video ? "Open in default player" : "Open in default viewer", run: () => run(() => nativeAction("open", item.path)) },
       ...(!video && readable ? [{ label: "Copy image", run: () => run(() => copyImage(item), "Image copied.") }] : []),
       { label: "Show in folder", run: () => run(() => nativeAction("reveal", item.path)) },
@@ -285,13 +327,14 @@
 {#snippet actionsMenu()}
   {#if menu}
     {#key menu}
-      <ActionMenu label={menu.item?.name ?? "Library"} anchor={menu.point ? { getBoundingClientRect: () => menu?.point ?? new DOMRect() } : menu.opener} actions={menuActions(menu.item, menu.opener)} close={closeMenu} />
+      <ActionMenu label={menu.item?.name ?? "Library"} anchor={menu.point ? { getBoundingClientRect: () => menu?.point ?? new DOMRect() } : menu.opener} actions={menuActions(menu.item, menu.opener, menu.description)} close={closeMenu} />
     {/key}
   {/if}
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="library" oncontextmenu={context} onkeydown={actionKeys}>
+  <HighlightsReady pick={(path) => { manual = undefined; highlightsOf = path; }} />
   <div class="top">
     {#if lib}
       <div class="top-actions">
@@ -378,7 +421,12 @@
         <button type="button" class="btn" onclick={load}>Try again</button>
       </div>
     {:else}
-      <div class="empty"><p>Loading your library…</p></div>
+      <div class="list skeleton" role="status" aria-busy="true">
+        <span class="sr-only">Loading your library…</span>
+        {#each { length: 6 } as _, i}
+          <div class="skel-row" style:--i={i}><span class="shimmer skel-thumb"></span><span class="skel-text"><span class="shimmer"></span><span class="shimmer"></span></span></div>
+        {/each}
+      </div>
     {/if}
   {:else if !lib.video_dir && !lib.screenshot_dir}
     <div class="empty">
@@ -391,10 +439,15 @@
     <div class="empty">
       <Icon name="video" size={30} />
       <h2>Nothing saved yet</h2>
-      <p>
-        Press <Kbd combo={app.settings.hotkeys["save-replay"]} /> to save a clip or
-        <Kbd combo={app.settings.hotkeys["screenshot"]} /> for a screenshot, and it will land here.
-      </p>
+      {#if !app.settings.replay.enabled}
+        <p>Turn on Instant Replay, play something, then press <Kbd combo={app.settings.hotkeys["save-replay"]} /> to save a clip. It lands here.</p>
+        <button type="button" class="btn primary" onclick={() => (app.settings.replay.enabled = true)}>Turn on Instant Replay</button>
+      {:else}
+        <p>
+          Press <Kbd combo={app.settings.hotkeys["save-replay"]} /> to save a clip or
+          <Kbd combo={app.settings.hotkeys["screenshot"]} /> for a screenshot, and it will land here.
+        </p>
+      {/if}
     </div>
   {:else if !tabItems.length}
     <div class="empty">
@@ -438,6 +491,9 @@
               <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
               <li
                 class="row"
+                class:enter={gi === 0 && n < 12}
+                class:fresh={fresh.has(it.path)}
+                style:--i={gi === 0 && n < 12 ? n : undefined}
                 data-path={it.path}
                 tabindex={gi === 0 && n === 0 ? 0 : -1}
                 aria-describedby={hovered?.item === it ? "lib-card" : undefined}
@@ -447,7 +503,7 @@
                   {#if it.thumbnail}
                     <img src={thumbSrc(it.thumbnail)} alt="" loading="lazy" decoding="async" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = "none")} />
                   {/if}
-                  {#if isVertical(it)}<span class="tall">Vertical</span>{/if}
+                  {#if isShort(it.name)}<span class="tall">Short</span>{:else if isVertical(it)}<span class="tall">Vertical</span>{/if}
                   <!-- "CC": "Captions" doesn't fit beside the length on the small picture. -->
                   {#if it.captions}<span class="cc" title="Has captions">CC</span>{/if}
                   {#if it.duration_ms !== null}<span class="dur">{formatClock(it.duration_ms)}</span>{/if}
@@ -485,7 +541,8 @@
       <button type="button" class="btn" onclick={() => run(() => nativeAction("open", viewer!.item.path))}>Open in default app</button>
     {:else if viewer.item.kind === "video"}
       <!-- svelte-ignore a11y_media_has_caption -->
-      <video src={viewer.src} controls autoplay playsinline onerror={() => (mediaError = true)}></video>
+      <video src={viewer.src} controls autoplay playsinline onerror={() => (mediaError = true)}
+        onloadedmetadata={(e) => viewer?.startMs && (e.currentTarget.currentTime = viewer.startMs / 1000)}></video>
     {:else}
       <img src={viewer.src} alt={viewer.item.name} onerror={() => (mediaError = true)} />
     {/if}
@@ -494,6 +551,12 @@
   </dialog>
 {:else}
   {@render actionsMenu()}
+{/if}
+
+{#if highlightsOf}
+  {@const path = highlightsOf}
+  <HighlightsDialog {path} {manual} play={(ms) => playAt(path, ms)} close={() => (highlightsOf = null)}
+    source={() => nativeAction("view", path).then((p) => p && thumbSrc(p))} />
 {/if}
 
 {#if hovered}
@@ -687,9 +750,55 @@
     border-bottom: 1px solid rgb(31 33 42 / 0.7);
     outline: none;
   }
+  .row {
+    transition: background var(--dur-fast);
+  }
   .row:hover,
   .row:focus-visible {
     background: var(--bg-hover);
+  }
+  /* The first rows ease in one after another; the rest are already there. */
+  .row.enter {
+    animation: rise-in var(--dur-slow) var(--ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 25ms);
+  }
+  /* Just saved: slides in and glows violet for a moment. */
+  .row.fresh {
+    animation:
+      rise-in var(--dur-slow) var(--ease-out) backwards,
+      glow-new 1.8s var(--ease-out);
+  }
+  .skeleton {
+    flex: none;
+    overflow: hidden;
+  }
+  .skel-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 60px;
+    padding: 0 18px;
+    border-bottom: 1px solid rgb(31 33 42 / 0.7);
+    opacity: calc(1 - var(--i) * 0.14);
+  }
+  .skel-thumb {
+    width: 84px;
+    height: 47px;
+    flex: none;
+    border-radius: 6px;
+  }
+  .skel-text {
+    display: grid;
+    flex: 1;
+    gap: 8px;
+  }
+  .skel-text .shimmer {
+    height: 11px;
+    width: 46%;
+  }
+  .skel-text .shimmer + .shimmer {
+    width: 28%;
+    opacity: 0.6;
   }
   .row:focus-visible {
     box-shadow: inset 0 0 0 2px var(--focus);

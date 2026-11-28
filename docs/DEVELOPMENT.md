@@ -78,8 +78,18 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# Benchmarks (replay buffer, recording feed, pacer, hotkeys)
+# Benchmarks (replay buffer, recording feed, pacer, hotkeys, audio mix)
 cargo bench -p backsight-engine
+
+# Fuzzing: feeds random input to the readers of files and text Backsight doesn't control
+# (settings, other apps' saved keys, media files, captions, AI answers, shorts and highlights
+# lists, Ollama's model details). Needs nightly Rust and `cargo install cargo-fuzz`; the target
+# list and Windows setup are at the top of fuzz/Cargo.toml. Not part of CI.
+cd fuzz; cargo +nightly fuzz run captions -- -max_total_time=600
+
+# Mutation testing: changes the code on purpose and checks that a test notices.
+# Needs `cargo install cargo-mutants`; run it on one file at a time, it is slow.
+cargo mutants -p backsight-ai -f crates/backsight-ai/src/fit.rs
 
 # On a PC with a GPU: the hardware tests, written up as target/hardware-report.md
 # (quit Backsight from its tray menu first)
@@ -107,19 +117,27 @@ The asset scripts drive the Microsoft Edge that ships with Windows through `play
 ├── app/                      Desktop app
 │   ├── src/                  Svelte UI
 │   │   ├── lib/components/   Term, Select, Row, OptionList, Toggle, HotkeyInput…
-│   │   ├── lib/              content.ts, settings.svelte.ts, hotkeys.ts, library.ts
-│   │   ├── pages/            One file per sidebar section (Home, Library, Instant Replay,
-│   │   │                     Video, Audio, Screenshots, Hotkeys, General, Diagnostics)
+│   │   ├── lib/              content.ts, settings.svelte.ts, hotkeys.ts, library.ts,
+│   │   │                     highlights.svelte.ts, ai.ts, overlays.ts, motion.ts…
+│   │   ├── pages/            One file per sidebar section (Home, Library, Shorts, Instant Replay,
+│   │   │                     Video, Audio, Screenshots, Hotkeys, General, Diagnostics) and Setup
 │   │   └── Picker.svelte     The area picker for region screenshots (its own small window)
 │   ├── src-tauri/            Tauri shell (tray, window lifecycle, pop-ups, IPC)
 │   └── scripts/              Asset and screenshot rendering
 ├── crates/
+│   ├── backsight-ai/          The optional AI helper: requests, answers, model downloads, model fit
 │   ├── backsight-captions/    Captions: model download, Whisper (whisper.cpp), .srt files
 │   ├── backsight-config/      Settings schema, persistence, hotkeys
-│   ├── backsight-encode/      Encoder catalog, FFmpeg encode and mux, remux, screenshot encoding
-│   └── backsight-engine/      Capture, audio, replay buffer, recording, recovery, screenshots, hotkeys
-├── scripts/                  fetch-ffmpeg, hardware-check, build-desktop (PowerShell)
-├── content/                  Shared data: glossary, encoders, default settings
+│   ├── backsight-encode/      Encoder catalog, FFmpeg encode and mux, remux, screenshot encoding,
+│   │                          vertical clips, shorts, framing and face finding
+│   ├── backsight-engine/      Capture, audio, replay buffer, recording, recovery, screenshots, hotkeys,
+│   │                          other apps' keys, highlights and shorts jobs, auto-tuning, crash reports
+│   └── backsight-highlights/  Finding highlights from sound and markers (pure Rust)
+├── fuzz/                     Fuzz targets (cargo-fuzz), outside the workspace
+├── scripts/                  fetch-ffmpeg, build, hardware-check, build-desktop, install-test,
+│                             third-party-notices and cost measurements (PowerShell)
+├── content/                  Shared data: glossary, encoders, default settings, AI services,
+│                             other apps' hotkeys, browsers and game launchers
 ├── assets/brand/             Logo, banner and social preview (SVG sources and PNGs)
 └── docs/                     Architecture, ADRs, roadmap, design
 ```
@@ -133,7 +151,7 @@ The asset scripts drive the Microsoft Edge that ships with Windows through `play
 - **New settings** follow [settings-and-content.md](architecture/settings-and-content.md); new explanations follow [brand-and-voice.md](design/brand-and-voice.md).
 - **Decisions** that are hard to reverse get an ADR.
 - **Errors that reach users** are plain language and say what to do next ("Update your NVIDIA driver"), never a raw HRESULT alone. Log the raw detail.
-- **Defaults stay light:** a fresh install must be able to pick what to capture and start, with no setup. Quality extras (look-ahead, two-pass, adaptive quantization) are off by default and stay in Advanced settings. Recording defaults to 1080p60, never upscaled.
+- **Defaults stay light:** a fresh install must be able to pick what to capture and start, with no setup. Quality extras (look-ahead, two-pass, adaptive quantization) are off by default and stay in the Video page's folded "More options". Recording defaults to 1080p60, never upscaled.
 - **New logic ships with a test** in the right tier ([testing.md](architecture/testing.md)). Before writing Windows or FFmpeg code, read [platform-notes.md](reference/platform-notes.md) and add what you learn to it.
 
 ## Hard rules

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { isTauri } from "@tauri-apps/api/core";
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import HotkeyInput from "../lib/components/HotkeyInput.svelte";
   import Icon from "../lib/components/Icon.svelte";
   import Kbd from "../lib/components/Kbd.svelte";
   import Term from "../lib/components/Term.svelte";
-  import { ACTIONS } from "../lib/hotkeys";
+  import { ACTIONS, comboFromKeyboard, comboFromMouse } from "../lib/hotkeys";
   import { clashesFor, same, takenClashes, type Scan } from "../lib/overlays";
   import { app } from "../lib/settings.svelte";
   import { loadScan } from "../lib/setup";
@@ -52,6 +52,34 @@
   }
   const clashOf = (appId: string, key: string) => clashes.find((c) => c.app_id === appId && same(c.key) === same(key));
   const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+  // Pressing a hotkey while this page is open lights its key caps up for a moment (and says which
+  // action it is, for screen readers). A box that is listening for a new key keeps the press to itself.
+  let lit = $state<Record<string, boolean>>({});
+  let pressed = $state("");
+  const unlight: Record<string, ReturnType<typeof setTimeout>> = {};
+  function light(id: string) {
+    lit[id] = true;
+    clearTimeout(unlight[id]);
+    unlight[id] = setTimeout(() => (lit[id] = false), 650);
+  }
+  function lightCombo(combo: string | null) {
+    if (!combo) return;
+    const hits = ACTIONS.filter((a) => keys[a.id] && same(keys[a.id]) === same(combo));
+    hits.forEach((a) => light(a.id));
+    if (hits.length) pressed = `${combo}: ${hits.map((a) => a.label).join(", ")}`;
+  }
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => !e.repeat && lightCombo(comboFromKeyboard(e));
+    const onMouse = (e: MouseEvent) => lightCombo(comboFromMouse(e));
+    addEventListener("keydown", onKey);
+    addEventListener("mousedown", onMouse);
+    return () => {
+      removeEventListener("keydown", onKey);
+      removeEventListener("mousedown", onMouse);
+      Object.values(unlight).forEach(clearTimeout);
+    };
+  });
 </script>
 
 <div class="stack">
@@ -59,6 +87,7 @@
     Click a box and press the keys you want, or pick No key to turn one off. Every <Term id="hotkey">hotkey</Term> works while you're in a game.
     If a key does nothing, another program (for example an overlay) may be taking it.
   </p>
+  <span class="sr-only" role="status">{pressed}</span>
 
   {#each groups as group}
     <section class="card">
@@ -88,8 +117,10 @@
               label={action.label}
               value={keys[action.id]}
               conflict={conflicts[action.id]}
+              lit={lit[action.id]}
               onchange={(combo) => {
                 keys[action.id] = combo;
+                if (combo) light(action.id);
                 rescan();
               }}
             />
@@ -117,7 +148,10 @@
       </div>
     </header>
     {#if !scan}
-      <p class="muted">Looking for other apps…</p>
+      <div class="looking" role="status" aria-busy="true">
+        <span class="sr-only">Looking for other apps…</span>
+        {#each { length: 3 } as _}<span class="shimmer line"></span>{/each}
+      </div>
     {:else if !scan.apps.length}
       <p class="muted">No other apps with hotkeys found.</p>
     {:else}
@@ -151,6 +185,20 @@
 </div>
 
 <style>
+  .looking {
+    display: grid;
+    gap: 10px;
+    padding: 6px 0 18px;
+  }
+  .shimmer.line {
+    height: 14px;
+  }
+  .shimmer.line:nth-child(3) {
+    width: 70%;
+  }
+  .shimmer.line:nth-child(4) {
+    width: 45%;
+  }
   .intro :global(.term) {
     color: var(--text);
   }

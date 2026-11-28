@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-shorts"
+description = "Enables the cancel_shorts command without any pre-configured scope."
+commands.allow = ["cancel_shorts"]
+
+[[permission]]
+identifier = "deny-cancel-shorts"
+description = "Denies the cancel_shorts command without any pre-configured scope."
+commands.deny = ["cancel_shorts"]

@@ -1,7 +1,7 @@
 # 0015. Make vertical clips from the saved clip, in the background
 
 - **Status:** Accepted
-- **Date:** 2026-11-17
+- **Date:** 2026-11-17 (amended 2026-11-21: shapes)
 
 ## Context
 
@@ -24,6 +24,8 @@ Constraints: the replay buffer stores encoded packets, never raw frames (hard ru
 **Priority.** The job's own thread is in background mode, and the decoder runs on it alone. A new thread always starts at normal priority, so the threads a software encoder such as x264 starts for itself run at normal priority. Lowering "every thread that appeared while the encoder opened" was tried and dropped: it also caught Backsight's own capture, audio and hotkey threads starting at that moment, and nothing raised them back. If a slow PC shows stutter with x264, the encode moves into a below-normal child process.
 
 **Captions.** With captions on (ADR 0016), the clip is captioned first, then the words are burned into the vertical clip's picture: white bold text with a black outline, centred near the bottom (its last line 15% above the bottom edge, clear of the phone apps' buttons). DirectWrite draws each caption once into a small picture, which is blended into the frames while that caption shows (`backsight_encode::burn`); the slim FFmpeg has no `subtitles` filter, which would need libass. HDR clips get the text at HDR's reference white, not full brightness. With **Both**, the wide clip keeps its `.srt` file; the vertical clip has the words in its picture only, so players don't show them twice. If the captions can't be drawn, the vertical clip is made without them.
+
+**Shapes (amended 2026-11-21).** `replay.tall_shape` picks 9:16 (the default), 4:5 or 1:1. The crop is the largest centred one in that shape with even sides; kept up to 1080 wide and scaled down to 1080 wide above that (1080×1920, 1080×1350, 1080×1080), never enlarged. A 1080p clip gives 594×1056, 864×1080 or 1080×1080. Files keep the ` (vertical)` name whatever the shape, so picking jobs up again works the same; the Library counts square videos as vertical.
 
 **Recordings stay wide.** Recordings can be hours long, so the job would run for a long time while people play, and a 9:16 crop of a whole session is rarely what anyone posts. Clips are short by design. Cutting a vertical clip out of a recording is a later feature.
 
