@@ -7,7 +7,7 @@ use crate::{
     burn::Captions,
     catalog::{Catalog, ShortProfile, VideoEncoder, resolve},
     ffmpeg::{error_text, open_with_options},
-    framing::{self, Facecam, Follow, Layout, Luma, Mode, Motion, Rect, STEP_US},
+    framing::{self, Facecam, Follow, Hud, Layout, Luma, Mode, Motion, Rect, STEP_US},
     media::{open_input, pq_linear, resample, sdr_linear, srgb_encode},
     mux::{Muxer, needs_global_header},
     session::{AudioSession, Result, StreamParams, VideoSession, rescale, to_us},
@@ -64,12 +64,14 @@ pub struct Framing {
     pub follow: bool,
     pub facecam: Option<Facecam>,
     pub mode: Mode,
+    /// The game's still overlay from earlier shorts (ADR 0022), left out from the first second.
+    pub hud: Option<Hud>,
 }
 
 impl From<Aspect> for Framing {
     /// Centred, no webcam.
     fn from(shape: Aspect) -> Self {
-        Framing { shape, follow: false, facecam: None, mode: Mode::Action }
+        Framing { shape, follow: false, facecam: None, mode: Mode::Action, hud: None }
     }
 }
 
@@ -147,6 +149,10 @@ pub struct Made {
     pub path: PathBuf,
     /// The hardware encoder failed and x264 made it instead (the user is told).
     pub x264_instead: bool,
+    /// The game's still overlay learned while following the action, to remember for its next shorts.
+    pub hud: Option<Hud>,
+    /// The game's map from earlier shorts ([`Framing::hud`]) fitted and was used.
+    pub knew_hud: bool,
 }
 
 /// Makes the short of `start_ms..end_ms` of `src` at `dst` (through `<dst>.part`, renamed when
@@ -175,10 +181,14 @@ pub fn make_short(
         Err(e) if encoder.id != "x264" => {
             tracing::warn!("short: {} failed ({e}); trying once more with x264", encoder.id);
             let x264 = Catalog::get().video_encoder("x264").ok_or("no x264 in the catalog")?;
-            let path = encode(src, dst, x264, (start_ms, end_ms), (framing, &mut path), captions, progress)?;
-            Ok(Made { path, x264_instead: true })
+            let made = encode(src, dst, x264, (start_ms, end_ms), (framing, &mut path), captions, progress)?;
+            let (hud, knew_hud) = path.map_or((None, false), |p| (p.hud, p.knew_hud));
+            Ok(Made { path: made, x264_instead: true, hud, knew_hud })
         }
-        made => made.map(|path| Made { path, x264_instead: false }),
+        made => made.map(|made| {
+            let (hud, knew_hud) = path.map_or((None, false), |p| (p.hud, p.knew_hud));
+            Made { path: made, x264_instead: false, hud, knew_hud }
+        }),
     }
 }
 
@@ -204,6 +214,8 @@ struct SoundIn {
     tb: ffi::AVRational,
     dec: AVCodecContext,
     swr: SwrContext,
+    /// The channel count and sample format `swr` reads.
+    shape: (i32, i32),
 }
 
 fn open_sound(input: &rsmpeg::avformat::AVFormatContextInput) -> Result<Option<SoundIn>> {
@@ -222,7 +234,8 @@ fn open_sound(input: &rsmpeg::avformat::AVFormatContextInput) -> Result<Option<S
         SwrContext::new(&stereo, ffi::AV_SAMPLE_FMT_FLT, RATE, &dec.ch_layout, dec.sample_fmt, dec.sample_rate)
             .map_err(|e| format!("can't resample this sound track: {e}"))?;
     swr.init().map_err(|e| format!("can't resample this sound track: {e}"))?;
-    Ok(Some(SoundIn { stream, tb: s.time_base, dec, swr }))
+    let shape = (dec.ch_layout.nb_channels, dec.sample_fmt);
+    Ok(Some(SoundIn { stream, tb: s.time_base, dec, swr, shape }))
 }
 
 /// How many sample frames of a chunk covering `at..at + n` to skip (before the range or already
@@ -522,6 +535,67 @@ fn luma(frame: &AVFrame) -> Option<(&[u8], usize, Luma)> {
     Some((data, stride, at))
 }
 
+/// When the shot changes in the whole of `src` (its frames' times, µs), for learning a short video's
+/// style: every frame is decoded and compared with the one before, so it suits videos of a few
+/// minutes. A cut is one frame where much of the picture changed and the frames either side
+/// changed little: a fast turn in a shooter changes as much, but over several frames (measured on
+/// real Valorant shorts against FFmpeg's scene score). Stops early, with what it found, once `stop`
+/// is set.
+pub fn shot_changes(src: &Path, stop: &std::sync::atomic::AtomicBool) -> Result<Vec<i64>> {
+    let mut input = open_input(src)?;
+    let (vi, codec) =
+        input.find_best_stream(ffi::AVMEDIA_TYPE_VIDEO).map_err(|e| e.to_string())?.ok_or("no video track")?;
+    let vtb = input.streams()[vi].time_base;
+    let mut dec = AVCodecContext::new(&codec);
+    dec.apply_codecpar(&input.streams()[vi].codecpar()).map_err(|e| e.to_string())?;
+    let (width, height) = (u32::try_from(dec.width).unwrap_or(0), u32::try_from(dec.height).unwrap_or(0));
+    if width == 0 || height == 0 {
+        return Err("the video has no size".into());
+    }
+    dec.set_pkt_timebase(vtb);
+    open_with_options(&mut dec, &vec![("threads".into(), "1".into())])?;
+    let mut motion = Motion::new(width, height, width, None);
+    // The last two frames: their time and the share of the picture that changed.
+    let (mut frame, mut cuts, mut before, mut last) = (AVFrame::new(), Vec::new(), 0f32, (0i64, 0f32));
+    loop {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
+        let packet = input.read_packet().map_err(|e| format!("reading the video failed: {e}"))?;
+        if packet.as_ref().is_some_and(|p| p.stream_index as usize != vi) {
+            continue;
+        }
+        dec.send_packet(packet.as_ref()).map_err(|e| format!("decoding failed: {e}"))?;
+        while next_frame(&mut dec, &mut frame)? {
+            if frame.best_effort_timestamp == NOPTS {
+                continue;
+            }
+            let at_us = to_us(frame.best_effort_timestamp, vtb);
+            let Some((y, stride, at)) = luma(&frame) else { return Err("the picture's format can't be read".into()) };
+            motion.sample(y, stride, at);
+            let now = motion.share();
+            if is_cut(before, last.1, now) {
+                cuts.push(last.0);
+            }
+            (before, last) = (last.1, (at_us, now));
+        }
+        if packet.is_none() {
+            break;
+        }
+    }
+    if is_cut(before, last.1, 0.0) {
+        cuts.push(last.0);
+    }
+    Ok(cuts)
+}
+
+/// Whether a frame whose picture changed by `share` (since the one before) starts a new shot, with
+/// `before` and `after` the change of the frames either side of it.
+fn is_cut(before: f32, share: f32, after: f32) -> bool {
+    const CUT_SHARE: f32 = 0.4;
+    share > CUT_SHARE && share > 2.0 * before.max(after)
+}
+
 /// Seeks to the keyframe before `from_us` (a part `start_ms` into the file) on stream `vi`.
 fn seek_before(
     input: &mut AVFormatContextInput,
@@ -558,7 +632,7 @@ pub(crate) fn follow_path(
     (width, height): (u32, u32),
     layout: &Layout,
     cam: Option<Rect>,
-    mode: Mode,
+    (mode, known): (Mode, Option<Hud>),
     progress: &mut dyn FnMut(u8),
 ) -> Result<(Follow, usize)> {
     let crop_w = layout.game.w;
@@ -572,6 +646,7 @@ pub(crate) fn follow_path(
     open_with_options(&mut dec, &vec![("threads".into(), "1".into())])?;
     seek_before(&mut input, vi, vtb, from_us, start_ms)?;
     let mut motion = Motion::new(width, height, crop_w, cam);
+    let knew_hud = known.filter(|_| mode.hud()).is_some_and(|hud| motion.know_hud(hud));
     let steps = (len_us / STEP_US + 2) as usize;
     let mut targets = Vec::with_capacity(steps);
     let mut cuts = Vec::new();
@@ -723,7 +798,8 @@ pub(crate) fn follow_path(
     cuts.sort_unstable();
     let steps: Vec<usize> = cuts.iter().map(|&c| (c / STEP_US) as usize).collect();
     let xs = framing::path(&targets, &steps, width, crop_w, range, layout.game.x);
-    Ok((Follow { xs, cuts_us: cuts }, decoded))
+    let hud = if mode.hud() { motion.learned_hud() } else { None };
+    Ok((Follow { xs, cuts_us: cuts, hud, knew_hud }, decoded))
 }
 
 /// The decoder's next frame into `frame` (reused, no allocation); false when it wants more input
@@ -838,7 +914,16 @@ fn encode(
             }
         };
         let range = (from_us, len_us);
-        let measured = follow_path(src, range, start_ms, frame_size, &layout, cam, framing.mode, &mut first_progress);
+        let measured = follow_path(
+            src,
+            range,
+            start_ms,
+            frame_size,
+            &layout,
+            cam,
+            (framing.mode, framing.hud),
+            &mut first_progress,
+        );
         *path = Some(measured.map(|(p, _)| p).unwrap_or_else(|e| {
             tracing::warn!("short: can't follow the action ({e}); centred");
             Follow::default()
@@ -941,7 +1026,7 @@ fn encode(
                     }
                 };
                 samples.clear();
-                let n = resample(&mut a.swr, Some(&frame), CHANNELS, &mut samples)?;
+                let n = resample(&mut a.swr, Some(&frame), a.shape, CHANNELS, &mut samples)?;
                 s.push(at, &mut samples, &mut out)?;
                 next_at = Some(at + n as i64);
                 if s.done() {
@@ -970,6 +1055,14 @@ fn encode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_is_one_sudden_change_not_a_fast_turn() {
+        assert!(is_cut(0.0, 0.54, 0.0), "a cut in a real short");
+        assert!(!is_cut(0.3, 0.52, 0.4), "a fast turn: changes over several frames");
+        assert!(!is_cut(0.0, 0.3, 0.0), "too little changed");
+        assert!(!is_cut(0.0, 0.5, 0.26), "the next frame changed a lot too");
+    }
 
     /// 6 s of a dark 640×360 picture at 30 fps, a keyframe every 2 s (x264's default here), with
     /// a bright block moving right along the right side.
@@ -1008,7 +1101,7 @@ mod tests {
         let src = moving_block_clip(&d.join("block.mp4"));
         let layout = framing::layout(640, 360, phone_size(Aspect::TALL), Aspect::TALL, None).unwrap();
         let (path, decoded) =
-            follow_path(&src, (0, 6_000_000), 0, (640, 360), &layout, None, Mode::Action, &mut |_| {}).unwrap();
+            follow_path(&src, (0, 6_000_000), 0, (640, 360), &layout, None, (Mode::Action, None), &mut |_| {}).unwrap();
         assert!(decoded <= 180 / 4, "bursts only: {decoded} of 180 frames decoded");
         assert!(decoded >= 3 * 7, "each of the 3 keyframe groups gets its burst: {decoded}");
         for s in [0.5f32, 2.2, 4.2] {
@@ -1027,7 +1120,8 @@ mod tests {
             .unwrap();
         assert!(made.success());
         let (path, decoded) =
-            follow_path(&intra, (0, 6_000_000), 0, (640, 360), &layout, None, Mode::Action, &mut |_| {}).unwrap();
+            follow_path(&intra, (0, 6_000_000), 0, (640, 360), &layout, None, (Mode::Action, None), &mut |_| {})
+                .unwrap();
         assert!((3 * 7..=180 / 3).contains(&decoded), "bursts of several frames: {decoded}");
         assert!(framing::x_at(&path, 500_000).unwrap() > layout.game.x + 100, "followed, not centred");
         let _ = std::fs::remove_dir_all(&d);

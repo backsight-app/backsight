@@ -239,7 +239,7 @@
   // The status line then says whether the key works, or exactly why not.
   const saveKey = () => run(async () => {
     if (!current) return;
-    await aiSetKey(current.id, keyText);
+    await aiSetKey(current.id, keyText, sh.ai_address);
     keyText = "";
     fresh();
   });

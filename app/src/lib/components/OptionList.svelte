@@ -24,7 +24,10 @@
   function clamp(opt: OptionDef, raw: string) {
     const n = Number(raw);
     if (Number.isNaN(n)) return opt.default;
-    return Math.min(opt.max ?? n, Math.max(opt.min ?? n, n));
+    // On the option's steps: 2.5 for a whole-number option would be saved but read as 2.
+    const base = opt.min ?? 0;
+    const stepped = opt.step ? base + Math.round((n - base) / opt.step) * opt.step : n;
+    return Math.min(opt.max ?? stepped, Math.max(opt.min ?? stepped, stepped));
   }
 </script>
 

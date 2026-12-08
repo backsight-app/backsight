@@ -246,13 +246,13 @@
       { "id": "bitrate", "label": "Audio bitrate", "glossary": "audio-bitrate", "kind": "select", "default": 160, "unit": "Kbps", "ffmpeg": "b",
         "choices": [ { "value": 96, "label": "96 kbps" }, { "value": 128, "label": "128 kbps" }, { "value": 160, "label": "160 kbps", "hint": "Recommended" }, { "value": 192, "label": "192 kbps" }, { "value": 256, "label": "256 kbps" } ] }
     ] },
-    { "id": "flac", "label": "FLAC (lossless)", "ffmpeg": "flac", "glossary": "flac", "options": [
+    { "id": "flac", "label": "FLAC (lossless)", "ffmpeg": "flac", "glossary": "flac", "kbps": 900, "options": [
       { "id": "compression_level", "label": "Compression level", "glossary": "compression-level", "kind": "number", "default": 5, "min": 0, "max": 12, "step": 1, "ffmpeg": "compression_level", "advanced": true }
     ] },
-    { "id": "alac", "label": "ALAC (lossless)", "ffmpeg": "alac", "glossary": "alac", "options": [] },
-    { "id": "pcm-16", "label": "PCM 16-bit", "ffmpeg": "pcm_s16le", "glossary": "pcm-16", "options": [] },
-    { "id": "pcm-24", "label": "PCM 24-bit", "ffmpeg": "pcm_s24le", "glossary": "pcm-24", "options": [] },
-    { "id": "pcm-32f", "label": "PCM 32-bit float", "ffmpeg": "pcm_f32le", "glossary": "pcm-32f", "options": [] }
+    { "id": "alac", "label": "ALAC (lossless)", "ffmpeg": "alac", "glossary": "alac", "kbps": 1000, "options": [] },
+    { "id": "pcm-16", "label": "PCM 16-bit", "ffmpeg": "pcm_s16le", "glossary": "pcm-16", "kbps": 1536, "options": [] },
+    { "id": "pcm-24", "label": "PCM 24-bit", "ffmpeg": "pcm_s24le", "glossary": "pcm-24", "kbps": 2304, "options": [] },
+    { "id": "pcm-32f", "label": "PCM 32-bit float", "ffmpeg": "pcm_f32le", "glossary": "pcm-32f", "kbps": 3072, "options": [] }
   ],
 
   "screenshotFormats": [

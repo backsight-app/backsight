@@ -46,9 +46,10 @@ export async function loadSettings() {
   // so a save from here can't put the old one back.
   const { listen } = await import("@tauri-apps/api/event");
   listen<any>("settings-changed", (e) => {
-    // The engine changes only video. An edit still waiting for its save is newer and wins (its save
-    // restarts the session anyway); otherwise the auto-save writes the new video with any other edit.
-    if (timer === undefined) app.settings.video = e.payload.video;
+    // The engine changes only video. A video edit still waiting for its save is newer and wins (its
+    // save restarts the session anyway); an edit elsewhere is saved with the engine's video.
+    if (timer === undefined || videoText() === savedVideo) app.settings.video = e.payload.video;
+    savedVideo = JSON.stringify(e.payload.video);
   });
   // Windows refused the Run key: the switch goes back to what was saved, unless edited again since.
   listen<boolean>("start-with-windows", (e) => {
@@ -56,6 +57,7 @@ export async function loadSettings() {
   });
   try {
     app.settings = await invoke("get_settings");
+    savedVideo = videoText();
     app.loaded = true;
     app.status = "saved";
   } catch (e) {
@@ -89,6 +91,9 @@ export type ReplayStatus = {
 };
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+// The video settings as last saved or received: whether an edit waiting to save touched them.
+let savedVideo = "";
+const videoText = () => JSON.stringify($state.snapshot(app.settings.video));
 // Saves run one after another: Rust's lock doesn't keep arrival order, so an older save could
 // otherwise land last and win.
 let saving: Promise<void> = Promise.resolve();
@@ -96,6 +101,7 @@ let saving: Promise<void> = Promise.resolve();
 function save() {
   timer = undefined;
   const settings = $state.snapshot(app.settings);
+  savedVideo = JSON.stringify(settings.video);
   saving = saving.then(async () => {
     try {
       await invoke("save_settings", { settings });

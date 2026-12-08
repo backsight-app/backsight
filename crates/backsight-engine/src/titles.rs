@@ -75,6 +75,8 @@ pub fn child_process() -> i32 {
     let Ok(models) = backsight_captions::model::dir() else { return 1 };
     let tracks = backsight_encode::media::probe(video).map_or(0, |i| i.audio_tracks as usize);
     let track = crate::shorts::speech_track(tracks);
+    // Names spelled the way earlier videos of the game did (titles never feed the bank back).
+    let names = crate::knowledge::brief(video).name_list();
     // Each pick on its own: joined with silence between, Whisper's timing drifts across the joins
     // and words land in the wrong pick. shortcut: the model loads once per pick (a few seconds
     // each, in the background), load it once if sheets with many rows feel slow.
@@ -91,7 +93,7 @@ pub fn child_process() -> i32 {
                 continue;
             }
         };
-        let said = match backsight_captions::words_in(video, &audio, &models, language, false) {
+        let said = match backsight_captions::words_in(video, &audio, &models, language, false, &names) {
             Ok(said) => said,
             Err(e) => {
                 tracing::warn!("titles: words of {} not read: {e}", video.display());
@@ -138,7 +140,7 @@ pub fn title_from(said: &str) -> Option<String> {
     let sentence = &text[..end.unwrap_or(text.len())];
     let mut title = String::new();
     for w in sentence.split_whitespace().take(MOST_WORDS) {
-        let room = MOST_CHARS - title.chars().count() - usize::from(!title.is_empty());
+        let room = MOST_CHARS.saturating_sub(title.chars().count() + usize::from(!title.is_empty()));
         if w.chars().count() > room {
             // A first word longer than a title (a language without spaces): cut it.
             if title.is_empty() {

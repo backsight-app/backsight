@@ -39,6 +39,37 @@ const BUSY: f32 = 0.5;
 const HUD_STILL: f32 = 0.9;
 /// Fewer busy steps than this say too little to tell an overlay from a still part of the picture.
 const HUD_STEPS: usize = 5;
+const HUD_WORDS: usize = ((GRID.0 * GRID.1) as usize).div_ceil(64);
+
+/// A game's still overlay on [`Motion`]'s sample grid (`cols`×`rows`, at most [`GRID`]), one bit a
+/// sample: learned in one short ([`Motion::learned_hud`]), or the game's map from earlier shorts
+/// ([`Motion::know_hud`], ADR 0022). Fixed size, so a [`crate::short::Framing`] stays `Copy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hud {
+    pub cols: u32,
+    pub rows: u32,
+    bits: [u64; HUD_WORDS],
+}
+
+impl Hud {
+    /// From one flag per sample, row by row; `None` when it isn't a grid's worth or none is set.
+    pub fn new(cols: u32, rows: u32, still: &[bool]) -> Option<Hud> {
+        let n = (cols as usize).checked_mul(rows as usize)?;
+        if n == 0 || n > HUD_WORDS * 64 || still.len() != n || !still.contains(&true) {
+            return None;
+        }
+        let mut bits = [0; HUD_WORDS];
+        for (i, _) in still.iter().enumerate().filter(|(_, s)| **s) {
+            bits[i / 64] |= 1 << (i % 64);
+        }
+        Some(Hud { cols, rows, bits })
+    }
+
+    /// One flag per sample, row by row.
+    pub fn still(&self) -> Vec<bool> {
+        (0..(self.cols * self.rows) as usize).map(|i| self.bits[i / 64] >> (i % 64) & 1 == 1).collect()
+    }
+}
 /// A shooter's crop stays this close to the middle (a part of the crop's width either side).
 const CROSSHAIR: f32 = 0.15;
 /// Another face takes over from the one followed only when it scores this much more: two people
@@ -262,6 +293,8 @@ pub struct Motion {
     /// Frames were skipped since `prev`: the next one only tells whether the shot changed.
     gap: bool,
     cut: bool,
+    /// The share of the picture that changed in the last frame measured (0 to 1).
+    share: f32,
     mix: [u32; 16],
     prev_mix: [u32; 16],
     /// Samples inside the webcam box, which never count.
@@ -280,6 +313,8 @@ pub struct Motion {
     window: usize,
     crop_w: u32,
     max_x: u32,
+    /// The game's overlay from earlier shorts, left out with what this one learns.
+    known: Option<Hud>,
 }
 
 impl Motion {
@@ -302,6 +337,7 @@ impl Motion {
             seen: false,
             gap: false,
             cut: false,
+            share: 0.0,
             mix: [0; 16],
             prev_mix: [0; 16],
             skip,
@@ -315,6 +351,7 @@ impl Motion {
             window,
             crop_w,
             max_x: width.saturating_sub(crop_w),
+            known: None,
         }
     }
 
@@ -326,6 +363,11 @@ impl Motion {
     /// Whether the last frame measured starts a new shot (a cut).
     pub fn cut(&self) -> bool {
         self.cut
+    }
+
+    /// The share of the picture that changed since the frame before (0 to 1).
+    pub fn share(&self) -> f32 {
+        self.share
     }
 
     /// Keeps what changed at each step from now on, for about `steps` steps (room made once), so
@@ -373,7 +415,7 @@ impl Motion {
     // shortcut: a third-person character standing still while the camera turns counts as overlay
     // too (harmless: the change around it is everywhere, so the crop stays put); keep the mask to
     // the frame's edges if a still character ever needs to be followed.
-    fn hud(&self) -> Vec<bool> {
+    fn learned(&self) -> Vec<bool> {
         let words = self.now.len();
         let n_all = self.counted.iter().sum::<u32>().max(1);
         let mut still = vec![0usize; self.rows * self.cols];
@@ -393,6 +435,34 @@ impl Motion {
         }
         let hud: Vec<bool> =
             still.iter().zip(&self.skip).map(|(&s, &skip)| !skip && s as f32 >= HUD_STILL * busy as f32).collect();
+        if hud.contains(&true) { hud } else { Vec::new() }
+    }
+
+    /// The game's overlay from earlier shorts (ADR 0022), left out from the first step on, also
+    /// when this short has too few busy steps to learn it. A map of another grid is ignored:
+    /// `false` then, so nothing says it was used.
+    pub fn know_hud(&mut self, hud: Hud) -> bool {
+        let fits = (hud.cols as usize, hud.rows as usize) == (self.cols, self.rows);
+        if fits {
+            self.known = Some(hud);
+        }
+        fits
+    }
+
+    /// What this short learned of the overlay ([`Motion::learned`]), to merge into the game's map.
+    pub fn learned_hud(&self) -> Option<Hud> {
+        Hud::new(self.cols as u32, self.rows as u32, &self.learned())
+    }
+
+    /// The overlay left out: what this short learned and what is known from earlier shorts.
+    fn hud(&self) -> Vec<bool> {
+        let mut hud = self.learned();
+        if let Some(known) = self.known {
+            hud.resize(self.rows * self.cols, false);
+            for ((h, k), skip) in hud.iter_mut().zip(known.still()).zip(&self.skip) {
+                *h = (*h || k) && !skip;
+            }
+        }
         if hud.contains(&true) { hud } else { Vec::new() }
     }
 
@@ -447,6 +517,7 @@ impl Motion {
         let (seen, gap) = (std::mem::replace(&mut self.seen, true), std::mem::take(&mut self.gap));
         let (all, all_n) = (self.changed.iter().sum::<u32>(), self.counted.iter().sum::<u32>().max(1));
         let moved: u32 = self.mix.iter().zip(&self.prev_mix).map(|(a, b)| a.abs_diff(*b)).sum();
+        self.share = if seen { all as f32 / all_n as f32 } else { 0.0 };
         self.cut = seen && all as f32 / all_n as f32 > CUT_CHANGED && moved as f32 / (2 * all_n) as f32 > CUT_MIX;
         if !seen || gap || self.cut {
             // Compared with a frame from before a gap or another shot: no movement to tell of.
@@ -624,6 +695,10 @@ pub fn with_faces(action: &[Option<f32>], looks: &[(usize, Option<f32>)]) -> Vec
 pub struct Follow {
     pub xs: Vec<f32>,
     pub cuts_us: Vec<i64>,
+    /// The game's still overlay this short learned, when it learned one.
+    pub hud: Option<Hud>,
+    /// The game's map from earlier shorts fitted this video and was used.
+    pub knew_hud: bool,
 }
 
 /// The crop's left edge (even) `rel_us` into the short, between the path's steps; `None` without
@@ -873,7 +948,7 @@ mod tests {
 
     #[test]
     fn x_between_steps_is_interpolated_and_even() {
-        let p = Follow { xs: vec![100.0, 110.0, 130.0], cuts_us: vec![] };
+        let p = Follow { xs: vec![100.0, 110.0, 130.0], cuts_us: vec![], hud: None, knew_hud: false };
         assert_eq!(x_at(&p, 0), Some(100));
         assert_eq!(x_at(&p, 50_000), Some(104), "halfway is 105, made even");
         assert_eq!(x_at(&p, 150_000), Some(120));
@@ -881,12 +956,12 @@ mod tests {
         assert_eq!(x_at(&p, -5), Some(100));
         assert_eq!(x_at(&Follow::default(), 0), None);
         // A cut at 0.25 s (step 2): no slide over the step before, the jump at the cut's frame.
-        let p = Follow { xs: vec![100.0, 100.0, 400.0, 400.0], cuts_us: vec![250_000] };
+        let p = Follow { xs: vec![100.0, 100.0, 400.0, 400.0], cuts_us: vec![250_000], hud: None, knew_hud: false };
         for (rel, x) in [(100_000, 100), (199_000, 100), (240_000, 100), (250_000, 400), (290_000, 400), (350_000, 400)]
         {
             assert_eq!(x_at(&p, rel), Some(x), "{rel}");
         }
-        let far = Follow { xs: vec![100.0, 110.0, 130.0, 400.0], cuts_us: vec![350_000] };
+        let far = Follow { xs: vec![100.0, 110.0, 130.0, 400.0], cuts_us: vec![350_000], hud: None, knew_hud: false };
         assert_eq!(x_at(&far, 50_000), Some(104), "a cut steps away doesn't hold the place yet");
     }
 
@@ -1040,6 +1115,40 @@ mod tests {
     }
 
     #[test]
+    fn a_games_overlay_from_earlier_shorts_is_left_out_from_the_first_step() {
+        let cw = crop_w();
+        // Learned in one short...
+        let mut m = Motion::new(W, H, cw, None);
+        m.record(30);
+        for i in 0..30 {
+            m.sample(&game(i * 10, 256), W as usize, Luma::PLAIN);
+            m.keep(i as usize);
+        }
+        let hud = m.learned_hud().expect("learned");
+        assert_eq!(Hud::new(hud.cols, hud.rows, &hud.still()), Some(hud), "reads back");
+        // ...and known in the next, which has only 3 busy steps: too few to learn it again.
+        let mut m = Motion::new(W, H, cw, None);
+        assert!(m.know_hud(hud));
+        m.record(4);
+        let mut t = Vec::new();
+        for i in 0..4 {
+            t.push(m.sample(&game(i * 10, 256), W as usize, Luma::PLAIN));
+            m.keep(i as usize);
+        }
+        assert!(t[1].is_some_and(|x| x > 256.0), "measured with the overlay first: {t:?}");
+        assert!(m.without_hud(&mut t) > 0, "left out from what was known");
+        assert!(t.iter().all(Option::is_none), "{t:?}");
+        assert_eq!(m.learned_hud(), None, "nothing new learned");
+        // A map of another grid is ignored.
+        let mut other = Motion::new(W + 7, H, cw, None);
+        assert!(!other.know_hud(hud), "not said to be used");
+        assert!(other.known.is_none());
+        assert_eq!(Hud::new(2, 2, &[false; 4]), None, "nothing still: no map");
+        assert_eq!(Hud::new(2, 2, &[true; 3]), None);
+        assert_eq!(Hud::new(1000, 1000, &vec![true; 1_000_000]), None, "bigger than the grid");
+    }
+
+    #[test]
     fn a_still_background_is_no_overlay() {
         // A talking video: a still room, someone moving on the right. Nothing is busy, nothing left out.
         let cw = crop_w();
@@ -1115,7 +1224,7 @@ mod tests {
                 assert_eq!(p.len(), 300);
                 for &x in &p {
                     assert!(x >= range.0 as f32 && x <= range.1 as f32, "{width}: {x} in {range:?}");
-                    let at = x_at(&Follow { xs: vec![x], cuts_us: vec![] }, 0).unwrap();
+                    let at = x_at(&Follow { xs: vec![x], cuts_us: vec![], hud: None, knew_hud: false }, 0).unwrap();
                     assert!(at + cw <= width, "{width}: the crop at {at} is inside");
                 }
             }

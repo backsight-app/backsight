@@ -5,7 +5,7 @@ use backsight_encode::{
     Catalog,
     catalog::resolve,
     mux::{Muxer, Track, needs_global_header},
-    remux::{copy, remux_checked, remux_to_mp4, remux_to_mp4_report},
+    remux::{copy, join, remux_checked, remux_to_mp4, remux_to_mp4_report},
     session::{AudioSession, VideoSession},
 };
 use serde_json::Value;
@@ -272,4 +272,40 @@ fn a_conversion_whose_drive_fills_up_keeps_the_mkv_and_leaves_no_mp4() {
     let left: Vec<_> = fs::read_dir(&d).unwrap().flatten().map(|e| e.path()).collect();
     assert_eq!(left, [mkv], "no MP4 and no .part");
     fs::remove_dir_all(&d).unwrap();
+}
+
+/// `ffmpeg -i input <args> output`, with the test FFmpeg.
+fn ffmpeg(args: &[&str]) {
+    let out = Command::new(tool("ffmpeg.exe")).args(["-v", "error", "-y"]).args(args).output().expect("run ffmpeg");
+    assert!(out.status.success(), "ffmpeg {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn a_downloads_picture_and_sound_are_joined_into_one_mp4() {
+    let d = dir("join");
+    let rec = make_mkv(&d);
+    // The slim FFmpeg has no .m4a muxer; the same MP4 file, as a site serves it.
+    let (v, a) = (d.join("v.mp4"), d.join("a-audio.mp4"));
+    let s = |p: &Path| p.to_str().unwrap().to_owned();
+    ffmpeg(&["-i", &s(&rec), "-map", "0:v", "-c", "copy", &s(&v)]);
+    ffmpeg(&["-i", &s(&rec), "-map", "0:a", "-c", "copy", &s(&a)]);
+    let out = d.join("joined.mp4");
+    let joined = join(&[&v, &a], &out, None).unwrap();
+    assert!(joined.skipped.is_empty(), "{:?}", joined.skipped);
+    let p = probe(&out);
+    let codecs: Vec<_> = p["streams"].as_array().unwrap().iter().map(|s| s["codec_name"].clone()).collect();
+    assert_eq!(codecs, ["h264", "aac"]);
+    let secs: f64 = p["format"]["duration"].as_str().unwrap().parse().unwrap();
+    assert!((secs - 3.0).abs() < 0.2, "{secs} s");
+
+    // VP9 picture (another site's download) with the same sound; a picture given twice is used once.
+    let vp9 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media/vp9.webm");
+    let out2 = d.join("joined-vp9.mp4");
+    join(&[&vp9, &a, &v], &out2, None).unwrap();
+    let codecs: Vec<_> = probe(&out2)["streams"].as_array().unwrap().iter().map(|s| s["codec_name"].clone()).collect();
+    assert_eq!(codecs, ["vp9", "aac"]);
+
+    assert!(join(&[&a], &d.join("no-picture.mp4"), None).unwrap_err().contains("no picture"));
+    assert!(join(&[&d.join("gone.mp4"), &a], &d.join("x.mp4"), None).is_err());
+    let _ = fs::remove_dir_all(&d);
 }

@@ -3,6 +3,7 @@
   "general": {
     "video_folder": "",
     "screenshot_folder": "",
+    "learn_folder": "",
     "start_with_windows": false,
     "minimize_to_tray": true,
     "notifications": true,
@@ -75,6 +76,7 @@
     "follow_action": true,
     "captions": null,
     "title_on_screen": false,
-    "caption_style": "bold"
+    "caption_style": "bold",
+    "knowledge_mb": 200
   }
 }

@@ -59,6 +59,9 @@ struct Cached {
     /// while it is new (see [`SETTLING_MS`]).
     info: Option<media::MediaInfo>,
     thumbnail_failed: bool,
+    /// The helper failed, not the file (a busy PC): read again at the next scan, never cached.
+    #[serde(skip)]
+    again: bool,
 }
 
 /// A file saved this recently that couldn't be read or thumbnailed is tried again at every scan:
@@ -126,15 +129,41 @@ pub fn resolve_file(path: &Path, roots: &[Option<PathBuf>]) -> Result<PathBuf, S
     Ok(real)
 }
 
+/// Whether `path` is on one of this PC's drives (`C:\...`): not a network share (`\\host\share`,
+/// which Windows signs in to by itself, sending a form of the user's password) or a device path.
+pub fn on_this_pc(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+}
+
+/// Checks a file the window names (one the user picked, maybe outside the Library): it is named by
+/// a drive letter. A mapped network drive (Z:) counts: the user connected it, so Windows already
+/// signed in there.
+pub fn picked_file(path: &Path) -> Result<(), String> {
+    if !on_this_pc(path) {
+        return Err("Pick a file on one of this PC's drives, not a network folder.".into());
+    }
+    if !path.is_file() {
+        return Err("Backsight can't find that file any more.".into());
+    }
+    Ok(())
+}
+
+/// Whether `path` names a video or picture Backsight knows (by its extension).
+pub fn is_media(path: &Path) -> bool {
+    kind_of(&path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()).is_some()
+}
+
 // shortcut: treats the HDR format (JPEG XR) as the one a WebView can't show; give the catalog's
 // screenshot formats their own flag when a format breaks that rule.
 fn webview_shows(ext: &str) -> bool {
     Catalog::get().screenshot_formats.iter().any(|f| f.ext == ext && !f.hdr)
 }
 
-/// Every media file under `dir`, recursively. `.part` files (saves in progress) and anything
-/// unreadable are skipped; symlinked folders are not followed.
-fn walk(dir: &Path, top: bool, seen: &mut HashSet<PathBuf>, out: &mut Vec<Found>) {
+/// Every media file under `dir`, recursively, or only `levels` folders down (a drive root: its
+/// games' folders aren't clips, and the window may only show one level). `.part` files (saves in
+/// progress) and anything unreadable are skipped; symlinked folders are not followed.
+fn walk(dir: &Path, top: bool, levels: Option<u32>, seen: &mut HashSet<PathBuf>, out: &mut Vec<Found>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -144,8 +173,8 @@ fn walk(dir: &Path, top: bool, seen: &mut HashSet<PathBuf>, out: &mut Vec<Found>
             let name = entry.file_name();
             let name = name.to_string_lossy();
             let system = name.starts_with('$') || name.eq_ignore_ascii_case("System Volume Information");
-            if !(top && system) {
-                walk(&path, false, seen, out);
+            if !(top && system) && levels != Some(0) {
+                walk(&path, false, levels.map(|l| l - 1), seen, out);
             }
             continue;
         }
@@ -181,13 +210,18 @@ fn cache_key(path: &Path, bytes: u64, modified_ms: u64) -> String {
 /// Probes a file and makes its thumbnail, unless the cache already has them.
 fn refresh(f: &Found, old: Option<Cached>, thumb: &Path) -> Cached {
     let mut c = old.unwrap_or_else(|| {
-        let info = readable(f)
-            .then(|| media::probe(&f.path))
-            .and_then(|r| r.inspect_err(|e| tracing::debug!("library: can't read {}: {e}", f.path.display())).ok());
-        Cached { bytes: f.bytes, modified_ms: f.modified_ms, info, thumbnail_failed: false }
+        let mut again = false;
+        let info = readable(f).then(|| crate::media_child::probe(&f.path)).and_then(|r| {
+            r.inspect_err(|e| {
+                again = crate::media_child::not_the_file(e);
+                tracing::debug!("library: can't read {}: {e}", f.path.display());
+            })
+            .ok()
+        });
+        Cached { bytes: f.bytes, modified_ms: f.modified_ms, info, thumbnail_failed: false, again }
     });
     let made = match f.kind {
-        MediaKind::Video if c.info.is_some() => Some(media::thumbnail as fn(&Path, &Path) -> Result<(), String>),
+        MediaKind::Video if c.info.is_some() => Some(video_thumbnail as fn(&Path, &Path) -> Result<(), String>),
         MediaKind::Screenshot if !webview_shows(&f.ext) => Some(hdr_thumbnail as _),
         _ => None,
     };
@@ -197,9 +231,14 @@ fn refresh(f: &Found, old: Option<Cached>, thumb: &Path) -> Cached {
         && let Err(e) = make(&f.path, thumb)
     {
         tracing::warn!("library: no thumbnail for {}: {e}", f.path.display());
+        c.again |= crate::media_child::not_the_file(&e);
         c.thumbnail_failed = true;
     }
     c
+}
+
+fn video_thumbnail(src: &Path, dst: &Path) -> Result<(), String> {
+    crate::media_child::thumbnail_at(src, dst, None)
 }
 
 /// A JPEG of an HDR (JPEG XR) screenshot, which the WebView can't show, tone-mapped the way
@@ -253,7 +292,8 @@ pub fn scan(video_dir: Option<&Path>, screenshot_dir: Option<&Path>, cache_dir: 
     let screenshot_dir = screenshot_dir.and_then(|d| std::path::absolute(d).ok());
     let (mut found, mut seen) = (Vec::new(), HashSet::new());
     for dir in [&video_dir, &screenshot_dir].into_iter().flatten() {
-        walk(dir, true, &mut seen, &mut found);
+        // Deeper than 8 folders is no clips folder.
+        walk(dir, true, Some(if dir.parent().is_none() { 1 } else { 8 }), &mut seen, &mut found);
     }
 
     let index = cache_dir.join("library.json");
@@ -293,11 +333,17 @@ pub fn scan(video_dir: Option<&Path>, screenshot_dir: Option<&Path>, cache_dir: 
         if f.kind == MediaKind::Video || !webview_shows(&f.ext) {
             keep.insert(cache_key(&f.path, f.bytes, f.modified_ms));
         }
-        cache.insert(f.path.clone(), c.clone());
+        if !c.again {
+            cache.insert(f.path.clone(), c.clone());
+        }
         items.push(item(f, &c, thumb));
     }
-    // An offline drive looks like an empty folder: keep its cache for when it comes back.
-    let offline = [&video_dir, &screenshot_dir].into_iter().flatten().any(|d| !d.is_dir());
+    // An offline drive looks like an empty folder: keep its cache for when it comes back. A folder
+    // never made yet (no screenshot taken) had nothing cached: not offline.
+    let offline = [&video_dir, &screenshot_dir]
+        .into_iter()
+        .flatten()
+        .any(|d| !d.is_dir() && old.keys().any(|p| p.starts_with(d)));
     let text = serde_json::to_string(&cache).expect("plain data");
     if offline {
         tracing::info!("library: a folder is missing, keeping the cache as it is");
@@ -374,7 +420,7 @@ pub fn preview(path: &Path, resolved: &Path, cache_dir: &Path) -> Result<PathBuf
     if !dst.exists() {
         let _ = fs::create_dir_all(cache_dir.join("library"));
         let started = std::time::Instant::now();
-        media::preview(resolved, &dst).map_err(|e| {
+        crate::media_child::preview(resolved, &dst).map_err(|e| {
             tracing::warn!("library: no preview for {}: {e}", path.display());
             PREVIEW_FAILED.to_string()
         })?;
@@ -391,6 +437,23 @@ pub fn cache_dir() -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_files_on_this_pcs_drives_are_picked() {
+        for far in
+            [r"\\host\share\clip.mp4", r"\\?\UNC\host\share\clip.mp4", r"\\.\pipe\x", r"\\evil@SSL\x.mp4", "clip.mp4"]
+        {
+            assert!(!on_this_pc(Path::new(far)), "{far}");
+            assert!(picked_file(Path::new(far)).is_err(), "{far}");
+        }
+        assert!(on_this_pc(Path::new(r"Z:\Clips")) && on_this_pc(Path::new(r"\\?\C:\x")));
+        let dir = tempfile::tempdir().unwrap();
+        let clip = dir.path().join("a.mp4");
+        fs::write(&clip, b"x").unwrap();
+        assert_eq!(picked_file(&clip), Ok(()));
+        assert!(picked_file(&dir.path().join("gone.mp4")).is_err() && picked_file(dir.path()).is_err());
+        assert!(is_media(&clip) && !is_media(Path::new("a.hta")) && !is_media(Path::new("a.mp4.exe")));
+    }
 
     #[test]
     fn cache_key_changes_with_the_file() {
@@ -412,8 +475,13 @@ mod tests {
             created_ms: 1_000_000,
         };
         let (video, hdr_shot) = (f("mp4", MediaKind::Video), f("jxr", MediaKind::Screenshot));
-        let read =
-            Cached { bytes: 10, modified_ms: 1_000_000, info: Some(Default::default()), thumbnail_failed: false };
+        let read = Cached {
+            bytes: 10,
+            modified_ms: 1_000_000,
+            info: Some(Default::default()),
+            thumbnail_failed: false,
+            again: false,
+        };
         let unreadable = Cached { info: None, ..read.clone() };
         let no_thumb = Cached { thumbnail_failed: true, ..read.clone() };
         let (new, old) = (1_000_000 + 5_000, 1_000_000 + SETTLING_MS);
@@ -472,15 +540,23 @@ mod tests {
         fs::create_dir_all(&media).unwrap();
         let thumb = media.join("0123456789abcdef.jpg");
         fs::write(&thumb, b"jpg").unwrap();
-        fs::write(cache.join("library.json"), r#"{"X:\\gone.mp4":null}"#).unwrap();
+        // A clip seen in a folder that then goes missing (an unplugged drive).
         let offline = cache.join("unplugged-drive");
+        fs::create_dir_all(&offline).unwrap();
+        fs::write(offline.join("clip.mp4"), b"not really a video").unwrap();
+        scan(Some(&offline), None, &cache);
+        let cached = fs::read_to_string(cache.join("library.json")).unwrap();
+        assert!(cached.contains("clip.mp4"), "{cached}");
+        fs::rename(&offline, cache.join("away")).unwrap();
+        fs::write(&thumb, b"jpg").unwrap();
         let lib = scan(Some(&offline), None, &cache);
         assert!(lib.items.is_empty());
         assert!(thumb.exists(), "thumbnail kept");
-        assert_eq!(fs::read_to_string(cache.join("library.json")).unwrap(), r#"{"X:\\gone.mp4":null}"#);
-        // Back online (here: an empty folder that exists), the stale entries are cleaned up.
+        assert_eq!(fs::read_to_string(cache.join("library.json")).unwrap(), cached);
+        // Back online (here: an empty folder that exists), the stale entries are cleaned up, though
+        // the screenshot folder was never made (no screenshot taken yet: not a drive away).
         fs::create_dir_all(&offline).unwrap();
-        scan(Some(&offline), None, &cache);
+        scan(Some(&offline), Some(&cache.join("not-made-yet")), &cache);
         assert!(!thumb.exists(), "pruned once the folder is there");
         let _ = fs::remove_dir_all(&cache);
     }
@@ -518,10 +594,15 @@ mod tests {
             .unwrap();
         assert!(link.status.success(), "{}", String::from_utf8_lossy(&link.stderr));
         let (mut seen, mut out) = (HashSet::new(), Vec::new());
-        walk(r, true, &mut seen, &mut out);
+        walk(r, true, None, &mut seen, &mut out);
         let mut found: Vec<_> = out.iter().map(|f| f.path.strip_prefix(r).unwrap().to_path_buf()).collect();
         found.sort();
         assert_eq!(found, [PathBuf::from("Game/$keep/c.mp4"), PathBuf::from("elsewhere/d.mp4")]);
+        // A drive root: one folder down only.
+        let (mut seen, mut out) = (HashSet::new(), Vec::new());
+        walk(r, true, Some(1), &mut seen, &mut out);
+        let found: Vec<_> = out.iter().map(|f| f.path.strip_prefix(r).unwrap().to_path_buf()).collect();
+        assert_eq!(found, [PathBuf::from("elsewhere/d.mp4")]);
     }
 
     #[test]

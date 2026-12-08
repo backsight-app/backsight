@@ -23,6 +23,7 @@
   import Replay from "./pages/Replay.svelte";
   import Screenshots from "./pages/Screenshots.svelte";
   import Setup from "./pages/Setup.svelte";
+  import Learn from "./pages/Learn.svelte";
   import Shorts from "./pages/Shorts.svelte";
   import Video from "./pages/Video.svelte";
 
@@ -34,6 +35,7 @@
     { id: "screenshots", label: "Screenshots", icon: "camera", subtitle: "Grab a moment as a picture.", component: Screenshots, section: "screenshot", group: "Capture" },
     { id: "library", label: "Library", icon: "library", subtitle: "Everything you've saved, newest first.", component: Library, group: "Yours" },
     { id: "shorts", label: "Shorts", icon: "bulb", subtitle: "Find the best moments of a long recording.", component: Shorts, section: "shorts", group: "Yours" },
+    { id: "learn", label: "Learn", icon: "memory", subtitle: "Videos Backsight learns your games from.", component: Learn, group: "Yours" },
     { id: "hotkeys", label: "Hotkeys", icon: "keyboard", subtitle: "Shortcuts that work even while you're in a game.", component: Hotkeys, section: "hotkeys", group: "Yours" },
     { id: "general", label: "General", icon: "sliders", subtitle: "Where files go and how Backsight starts.", component: General, section: "general", group: "Yours" },
     { id: "diagnostics", label: "Diagnostics", icon: "bolt", subtitle: "Live numbers that show how well Backsight is keeping up.", component: Diagnostics, group: "Yours" },

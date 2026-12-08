@@ -15,14 +15,15 @@ fn provider(id: &str) -> Result<Provider, String> {
     backsight_ai::provider(id).ok_or_else(|| "Pick an AI helper first.".to_owned())
 }
 
-fn key_for(p: &Provider) -> Option<String> {
-    if p.key { credentials::get(&p.id) } else { None }
+/// The kept key, only if it was typed for `address` (a key never follows a changed address).
+fn key_for(p: &Provider, address: &str) -> Option<String> {
+    if p.key { backsight_ai::key_for(p, address, credentials::get(&p.id)) } else { None }
 }
 
 /// The service, ready for a quick question (short timeouts), with the key kept for it.
 fn service(id: &str, model: &str, address: &str) -> Result<backsight_ai::Service, String> {
     let p = provider(id)?;
-    let key = key_for(&p);
+    let key = key_for(&p, address);
     backsight_ai::connect_quick(&p, model.trim(), address, key).map_err(|e| e.to_string())
 }
 
@@ -47,7 +48,7 @@ pub struct Shown {
 pub async fn ai_status(provider: String, address: String) -> Result<Shown, String> {
     blocking(move || {
         let p = self::provider(&provider)?;
-        let key = key_for(&p);
+        let key = key_for(&p, &address);
         let key_saved = key.is_some();
         let local = backsight_ai::address_is_local(&p, &address);
         Ok(Shown { status: backsight_ai::status(&p, &address, key), key_saved, local })
@@ -172,9 +173,9 @@ pub async fn ai_test(provider: String, model: String, address: String) -> Result
     .await
 }
 
-/// Keeps the key for a service in Windows Credential Manager.
+/// Keeps the key for a service in Windows Credential Manager, bound to the address it is at now.
 #[tauri::command]
-pub fn ai_set_key(provider: String, key: String) -> Result<(), String> {
+pub fn ai_set_key(provider: String, key: String, address: String) -> Result<(), String> {
     let p = self::provider(&provider)?;
     if !p.key {
         return Err(format!("{} needs no key.", p.name));
@@ -182,7 +183,12 @@ pub fn ai_set_key(provider: String, key: String) -> Result<(), String> {
     if !backsight_ai::key_looks_right(key.trim()) {
         return Err(backsight_ai::Error::WrongKey.to_string());
     }
-    credentials::set(&p.id, key.trim())
+    let kept = backsight_ai::key_to_keep(&p, &address, &key).ok_or_else(|| {
+        backsight_ai::check_address(&address)
+            .err()
+            .map_or("That address doesn't look right.".to_owned(), |e| e.to_string())
+    })?;
+    credentials::set(&p.id, &kept)
 }
 
 /// Removes the key kept for a service.
@@ -196,5 +202,7 @@ pub fn ai_forget_key(provider: String) -> Result<(), String> {
 pub fn ai_preview(provider: String, model: String, address: String) -> Result<String, String> {
     let p = self::provider(&provider)?;
     let model = if model.trim().is_empty() { p.models.first().cloned().unwrap_or_default() } else { model };
-    Ok(request::preview(&p, &model, &address, &request::sample()))
+    // With a made-up note of what was learned, so the user sees what one looks like.
+    let ask = backsight_ai::Ask { known: request::SAMPLE_NOTE.into(), ..request::sample() };
+    Ok(request::preview(&p, &model, &address, &ask))
 }

@@ -14,10 +14,11 @@
   import { formatClock } from "../library";
   import { app } from "../settings.svelte";
   import {
-    cancelHighlights, cancelShorts, captionsReady, fileTitle, findHighlights, firstWords, highlightsFor, makeShorts,
+    cancelHighlights, cancelShorts, captionsReady, fileTitle, findHighlights, firstWords, highlightsFor, knowledgeWrong, makeShorts,
     onHighlightsChanged, onShortsChanged, openShort, reasonText, saveSheet, sheetFor, shortsStatus, stageText, stopFirstWords,
-    type Found, type Request, type Row, type Sheet, type ShortItem, type Status,
+    type Found, type Request, type Row, type Sheet, type ShortItem, type Status, type Used,
   } from "../highlights.svelte";
+  import Term from "./Term.svelte";
   import { providerById } from "../ai";
 
   let {
@@ -36,7 +37,7 @@
     manual?: { duration_ms: number };
   } = $props();
 
-  // A short is at most 3 minutes and at least 1 second (`shorts::Request`).
+  // A short is at most 3 minutes (`short::LONGEST_MS`, which the shell checks) and at least 1 second.
   const LONGEST = 180_000;
   const SHORTEST = 1_000;
   // Without a choice yet, the best three are kept.
@@ -241,6 +242,12 @@
     }
   }
   const run = (task: Promise<unknown>) => task.catch((e) => (error = String(e)));
+  // "This was wrong" said on these lines (by their facts) while the sheet is open.
+  let wrongSaid = $state.raw(new Set<string>());
+  const usedKey = (u: Used) => u.facts.join(",");
+  function sayWrong(u: Used) {
+    void run(knowledgeWrong(u.facts).then(() => (wrongSaid = new Set([...wrongSaid, usedKey(u)]))));
+  }
   const secs = (r: Row) => Math.round((r.end_ms - r.start_ms) / 1000);
 
   // Playing one pick inside the sheet, stopping at its end; 5 stills when the window can't play the video.
@@ -303,6 +310,19 @@
   }
 </script>
 
+{#snippet usedLines(list: Used[])}
+  <!-- What Backsight learned from earlier videos changed here (ADR 0022). -->
+  <ul class="used">
+    {#each list as u (u.text)}
+      <li>
+        <span class="faint">{u.text}</span>
+        {#if wrongSaid.has(usedKey(u))}<span class="faint">· Noted. Backsight won't use it again.</span>
+        {:else}<button type="button" class="link" onclick={() => sayWrong(u)}>This was wrong</button>{/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 {#snippet edge(row: Row, which: "start_ms" | "end_ms", label: string, i: number)}
   <span class="edge">
     <button type="button" class="nudge" aria-label={`${label} of highlight ${i + 1} 1 second earlier`} title="Shift-click: 5 seconds"
@@ -358,7 +378,10 @@
   {:else if sheet}
     <div class="bar">
       <div class="shape"><Select name="short-shape" label="Shape" value={sheet.shape} choices={catalog.tallShapes} onchange={(x) => sheet && (sheet.shape = x)} /></div>
-      <div class="shape" title={glossary["video-kind"].short}><Select name="video-kind" label={glossary["video-kind"].term} value={kind} choices={catalog.videoKinds} onchange={pickKind} /></div>
+      <div class="shape kind">
+        <span class="kind-label"><Term id="video-kind" /></span>
+        <Select name="video-kind" label={glossary["video-kind"].term} value={kind} choices={catalog.videoKinds} onchange={pickKind} />
+      </div>
       {#if canCaption}
         <span class="captions" title={glossary["shorts-captions"].short}>
           <Toggle label="Captions" checked={captionsOn} onchange={(v) => (app.settings.shorts.captions = v)} />
@@ -377,6 +400,7 @@
     {#if !manual && helperName}
       <div class="helper" role="status">
         {#if helped?.note}<p>{helped.note}</p>{/if}
+        {#if helped?.used?.length}{@render usedLines(helped.used)}{/if}
         {#if helperPicks}
           <p class="faint">Picks, titles and descriptions by {helperName}. Check them before you post.</p>
         {:else if helped && !helped.asked && helped.words > 0}
@@ -389,6 +413,7 @@
         {/if}
       </div>
     {/if}
+    {#if !manual && status?.state === "found" && status.found.used?.length}{@render usedLines(status.found.used)}{/if}
     <!-- Phase 4: the webcam box for this video's game (ADR 0021). -->
     <FacecamMark {path} shape={sheet.shape} />
     <p class="faint">{manual ? "Set where it starts and ends." : "Best first. Tick the ones to keep."} Arrow keys move an edge by 1 second, Shift+arrow by 5.{canCaption && captionsOn ? " With captions on, shorts get them in the picture, and an edge that cuts a sentence moves to its start or end." : ""}{readingTitles ? " Reading the first words said for the titles…" : ""}</p>
@@ -426,7 +451,7 @@
           <input type="checkbox" bind:checked={row.keep} aria-label={`Keep highlight ${i + 1}`} />
           <div class="main">
             <input class="title" type="text" bind:value={row.title} maxlength="100" aria-label={`Title of highlight ${i + 1}`}
-              oninput={() => ([row.auto, row.stand_in] = [false, false])} />
+              oninput={() => ([row.auto, row.stand_in, row.edited] = [false, false, true])} />
             <div class="line">
               {@render edge(row, "start_ms", "Start", i)}
               <span class="faint">to</span>
@@ -448,6 +473,7 @@
                   <ProgressBar value={item.percent === 0 ? null : item.percent} label={`Making short ${i + 1}`} width="min(260px, 100%)" />
                 {:else if item.state === "made"}<span class="line made"><Tick />Made · <button type="button" class="link" onclick={() => run(openShort(item.path))}>Open</button></span>
                   {#if item.note}<span class="note">{item.note}</span>{/if}
+                  {#if item.used?.length}{@render usedLines(item.used)}{/if}
                 {:else}<span class="bad">{item.message}</span>{/if}
               </div>
             {/if}
@@ -645,6 +671,32 @@
     color: var(--text);
     animation: pop-in var(--dur-slow) var(--ease-spring) backwards;
     transform-origin: left center;
+  }
+  .kind {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 340px;
+  }
+  .kind-label {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .used {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 2px;
+    font-size: 13px;
+  }
+  .used li {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  .used .link {
+    margin-left: 6px;
   }
   .captions {
     display: inline-flex;

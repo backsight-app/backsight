@@ -180,6 +180,9 @@ pub struct Ask {
     /// What the user said the video is, in words ("a first-person shooter game"; `videoKinds` in
     /// `content/encoders.json`); empty says nothing.
     pub video_kind: String,
+    /// What Backsight learned of the game from earlier videos (ADR 0022), a short note in words;
+    /// empty says nothing.
+    pub known: String,
 }
 
 /// A checked pick from the helper.
@@ -487,6 +490,29 @@ pub fn key_looks_right(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic())
 }
 
+/// Where a key for `provider` at `address` (its own when empty) goes: scheme, host and port.
+fn key_origin(provider: &Provider, address: &str) -> Option<String> {
+    let url = check_address(if address.trim().is_empty() { &provider.address } else { address }).ok()?;
+    Some(format!("{}://{}:{}", url.scheme(), url.host_str()?.to_ascii_lowercase(), url.port_or_known_default()?))
+}
+
+/// What is kept in Windows' credential store for `key`, typed while `provider` was at `address`:
+/// the key is bound to that address, so changing the address never sends it somewhere else.
+pub fn key_to_keep(provider: &Provider, address: &str, key: &str) -> Option<String> {
+    Some(format!("{}\n{}", key_origin(provider, address)?, key.trim()))
+}
+
+/// The kept key, if it was typed for the address `provider` is at now. A key kept before keys
+/// were bound (no address line) belongs to the provider's own address.
+pub fn key_for(provider: &Provider, address: &str, kept: Option<String>) -> Option<String> {
+    let kept = kept?;
+    let (bound, key) = match kept.split_once('\n') {
+        Some((bound, key)) => (bound.to_owned(), key.to_owned()),
+        None => (key_origin(provider, "")?, kept),
+    };
+    (key_origin(provider, address)? == bound).then_some(key)
+}
+
 /// Gets `provider` ready at `address` (its default when empty), with `model` and `key`, for
 /// asking about a video: long timeouts (a model on a CPU is slow).
 pub fn connect(provider: &Provider, model: &str, address: &str, key: Option<String>) -> Result<Service, Error> {
@@ -512,6 +538,11 @@ fn prepare(provider: &Provider, address: &str, key: Option<String>) -> Result<(U
         _ => {}
     }
     let base = check_address(if address.trim().is_empty() { &provider.address } else { address })?;
+    // A name that looks local can be answered by anyone on shared Wi-Fi: a key goes over plain
+    // http:// only to this PC.
+    if key.is_some() && base.scheme() == "http" && !local::is_this_pc(&base) {
+        return Err(Error::Address("A key is only sent to an https:// address, or to this PC.".into()));
+    }
     let local = is_local(&base);
     Ok((base, key, local))
 }

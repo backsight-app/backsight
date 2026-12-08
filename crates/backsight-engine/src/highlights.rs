@@ -12,6 +12,7 @@ use crate::system;
 use backsight_ai::Helper as _;
 use backsight_encode::media;
 use backsight_highlights::{Ask, Moment, STEP_MS, Track, find, sources};
+use backsight_knowledge::learn::stage as kb_stage;
 use live::Board;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,6 +45,8 @@ const LOG: &str = "LOG ";
 /// Between two heavy steps the child asks to go on and waits for a line on its stdin, so a clip's
 /// captions or a vertical clip can go first (decisions 2 and 11).
 const NEXT: &str = "NEXT?";
+/// A learning stage done: its bit (`backsight_knowledge::learn::stage`).
+const STAGE: &str = "STAGE ";
 
 /// What a search says while it works (its progress goes on its [`Board`]).
 pub enum Step<'a> {
@@ -69,6 +72,9 @@ pub struct Found {
     /// What the optional AI helper did (ADR 0020); missing from older results.
     #[serde(default)]
     pub helper: Option<Helped>,
+    /// What the knowledge bank changed in Backsight's own picks (the lead-in); missing from older results.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used: Vec<backsight_knowledge::Used>,
 }
 
 /// How far a search may go with the AI helper (`--find-highlights <file> <seconds> <mode>`).
@@ -106,6 +112,9 @@ pub struct Helped {
     pub picks: Vec<backsight_ai::Pick>,
     /// Why there are no picks of its own, in plain words.
     pub note: Option<String>,
+    /// What the knowledge bank (ADR 0022) changed in what it was told; missing from older results.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used: Vec<backsight_knowledge::Used>,
 }
 
 /// One part's sound, markers and saved-clip moments, in its own time.
@@ -176,6 +185,7 @@ pub fn search(
             length_ms,
             moments: vec![],
             helper: None,
+            used: Vec::new(),
         });
         counts.push(info.audio_tracks as usize);
     }
@@ -208,7 +218,24 @@ pub fn search(
         total_ms as f64 / 60_000.0,
         started.elapsed().as_secs_f64()
     )));
-    let moments = find(&tracks, &markers, &saves, total_ms, Ask { length_ms, most: MOST });
+    // Opens as the short videos of the game added on the Learn page do, once 3 of them say.
+    let learned = founds.first().and_then(|f| crate::knowledge::learned_lead(&f.source));
+    let lead_ms = learned.as_ref().map_or(backsight_highlights::LEAD_IN_MS, |(ms, _)| *ms);
+    let moments = find(&tracks, &markers, &saves, total_ms, Ask { length_ms, most: MOST, lead_ms });
+    // Said only when the learned lead-in changed where a moment opens.
+    let starts = |m: &[backsight_highlights::Moment]| m.iter().map(|m| m.start_ms).collect::<Vec<_>>();
+    if let Some((_, used)) = learned.filter(|_| {
+        let usual = find(
+            &tracks,
+            &markers,
+            &saves,
+            total_ms,
+            Ask { length_ms, most: MOST, lead_ms: backsight_highlights::LEAD_IN_MS },
+        );
+        starts(&usual) != starts(&moments)
+    }) {
+        founds.iter_mut().for_each(|f| f.used = vec![used.clone()]);
+    }
     let durations: Vec<u64> = founds.iter().map(|f| f.duration_ms).collect();
     for m in &moments {
         let (i, start_ms, end_ms) = place(&durations, m.start_ms, m.end_ms);
@@ -285,9 +312,9 @@ const WORDS_PIECE_MS: u64 = 5 * 60_000;
 const NO_CAPTIONS: &str = "The AI helper needs to know what was said: download captions on the Audio page first. These are Backsight's own picks.";
 
 /// What the helper is told `source` is: the kind of video saved for its game, by the same name the
-/// sheet saves it under ([`crate::shorts::game_of`]); empty when none was chosen.
+/// sheet saves it under ([`crate::knowledge::game`]); empty when none was chosen.
 pub(crate) fn kind_told(source: &Path, settings: &backsight_config::Settings) -> String {
-    let game = settings.general.video_dir().map(|d| crate::shorts::game_of(source, &d));
+    let game = settings.general.video_dir().map(|_| crate::knowledge::game(source));
     let kind = game.as_deref().and_then(crate::shorts::video_kind_of).unwrap_or_default();
     backsight_encode::Catalog::get().video_kind(&kind).ai.clone()
 }
@@ -316,11 +343,16 @@ fn help(
         asked: false,
         picks: Vec::new(),
         note: None,
+        used: Vec::new(),
     };
     let will_ask = helping == Helping::Any || local;
     // A helper that can't be reached is found out before minutes of reading the words.
     if will_ask {
-        let key = if provider.key { crate::credentials::get(&provider.id) } else { None };
+        let key = if provider.key {
+            backsight_ai::key_for(&provider, &address, crate::credentials::get(&provider.id))
+        } else {
+            None
+        };
         let reached =
             backsight_ai::connect_quick(&provider, sh.ai_model.trim(), &address, key).and_then(|s| s.models());
         if let Err(e) = reached
@@ -336,8 +368,15 @@ fn help(
     let mut said = Vec::new();
     let mut offset = 0;
     for f in founds {
-        match said_in(f, audio_tracks, language, (offset, total_ms), board, say) {
-            Ok(part) => said.extend(in_whole(part, offset)),
+        match said_in(f, audio_tracks, language, &[], (offset, total_ms), board, say) {
+            Ok(part) => {
+                crate::knowledge::learn_words(
+                    &f.source,
+                    &crate::knowledge::segments(&part),
+                    crate::shorts::speech_track(audio_tracks).is_some(),
+                );
+                said.extend(in_whole(part, offset));
+            }
             Err(note) => {
                 helped.note = Some(note.into());
                 return Some(helped);
@@ -345,9 +384,29 @@ fn help(
         }
         offset += f.duration_ms;
     }
+    // What the knowledge bank knows of the game: its voice lines are never sent (so never picked or
+    // hooked on), and a short note sized to the model. An empty bank changes nothing.
+    let brief = crate::knowledge::brief(&first.source);
+    let (said, left_out) =
+        crate::knowledge::without_voice_lines(said, |s| s.text.as_str(), &brief, "what the AI helper reads");
+    // Any model on this PC (Ollama, LM Studio) gets the small note: its text room is small.
+    let room = local.then_some(backsight_knowledge::brief::OLLAMA_CTX);
+    // With a microphone track of its own only its words go online; the note's names and phrases may
+    // have been heard in the game sound (friends on voice chat), so an online helper gets none then.
+    // Decided by the file, not the setting: a recording made before separate tracks has only the mix.
+    let (known, told) = if !local && crate::shorts::speech_track(audio_tracks).is_none() {
+        (String::new(), Vec::new())
+    } else {
+        brief.note(backsight_knowledge::brief::words_for(room))
+    };
+    helped.used.extend(left_out);
     let ask = backsight_ai::Ask {
+        known,
         video_kind: kind_told(&first.source, settings),
-        game: backsight_captions::game_of(&first.source),
+        // The game chosen on the Learn page, else the one Backsight's name for the file says.
+        game: crate::knowledge::chosen(&first.source)
+            .map(|(game, _)| game)
+            .or_else(|| backsight_captions::game_of(&first.source)),
         duration_ms: offset,
         length_ms: first.length_ms,
         most: MOST,
@@ -363,7 +422,12 @@ fn help(
     // A helper on this PC can take minutes: a waiting clip's captions or vertical clip go first.
     say(Step::Between);
     helped.asked = true;
-    let key = if provider.key { crate::credentials::get(&provider.id) } else { None };
+    helped.used.extend(told);
+    let key = if provider.key {
+        backsight_ai::key_for(&provider, &address, crate::credentials::get(&provider.id))
+    } else {
+        None
+    };
     let mut speeds = live::Speeds::load();
     let mut spilled = None;
     let picks = backsight_ai::connect(&provider, sh.ai_model.trim(), &address, key).and_then(|mut service| {
@@ -495,7 +559,7 @@ pub(crate) fn fuzz(text: &str, durations_ms: &[u64]) {
             })
             .collect();
         let (tracks, markers, saves, total_ms) = join(&sounds);
-        for m in find(&tracks, &markers, &saves, total_ms, Ask { length_ms: 30_000, most: MOST }) {
+        for m in find(&tracks, &markers, &saves, total_ms, Ask { length_ms: 30_000, most: MOST, lead_ms: 5_000 }) {
             assert!(m.start_ms <= m.end_ms && m.end_ms <= total_ms, "{m:?}");
         }
     }
@@ -565,10 +629,13 @@ fn all_read() -> u64 {
 /// clip saved meanwhile have its captions first. `(offset, total_ms)`: where this part starts in
 /// the whole video and its length, for `board`. A step that gets nowhere for minutes is listened
 /// to once more, then given up.
+/// `game`: the game named to the caption model when the file's name doesn't say (a video on the
+/// Learn page); empty for none.
 fn said_in(
     found: &Found,
     audio_tracks: usize,
     language: &str,
+    game: &[String],
     (offset, total_ms): (u64, u64),
     board: &Board,
     say: &dyn Fn(Step),
@@ -628,6 +695,9 @@ fn said_in(
             false,
             threads,
             watch,
+            // No names from the bank: these words feed it, and told names would only confirm
+            // themselves. Only the game the user chose, when the file's name doesn't say it.
+            game,
         ) {
             Ok(words) => words,
             Err(_) if board.listening_stopped() && !tried => {
@@ -742,26 +812,11 @@ fn parse(args: &[String]) -> Option<(u64, Helping, Vec<PathBuf>)> {
 pub fn child_process() -> i32 {
     let _background = system::background_mode();
     let _ = crate::logging::init_job("highlights");
+    // After the log is set up, so what it says is kept.
+    backfill_knowledge();
     let args: Vec<String> = std::env::args().skip(2).collect();
     let board = std::sync::Arc::new(Board::new(vec![Stage::Sound]));
-    let printer = board.clone();
-    // Prints what changed twice a second; its watchdog notices a step that gets nowhere.
-    std::thread::spawn(move || {
-        let mut shown: (Option<u8>, Option<Live>) = (None, None);
-        while !printer.finished() {
-            let (percent, live) = printer.render(Instant::now());
-            if shown.0 != Some(percent) {
-                println!("{PROGRESS}{percent}");
-            }
-            if shown.1.as_ref() != Some(&live)
-                && let Ok(j) = serde_json::to_string(&live)
-            {
-                println!("{LIVE}{j}");
-            }
-            shown = (Some(percent), Some(live));
-            std::thread::sleep(Duration::from_millis(500));
-        }
-    });
+    print_board(board.clone());
     let say = |step: Step| match step {
         Step::Own(founds) => {
             if let Ok(j) = serde_json::to_string(founds) {
@@ -792,6 +847,209 @@ pub fn child_process() -> i32 {
     board.finish();
     println!("{line}");
     i32::from(line.starts_with(FAILED))
+}
+
+/// Prints what changed on `board` twice a second until it finishes; its watchdog notices a step
+/// that gets nowhere.
+fn print_board(board: std::sync::Arc<Board>) {
+    let printer = board;
+    std::thread::spawn(move || {
+        let mut shown: (Option<u8>, Option<Live>) = (None, None);
+        while !printer.finished() {
+            let (percent, live) = printer.render(Instant::now());
+            if shown.0 != Some(percent) {
+                println!("{PROGRESS}{percent}");
+            }
+            if shown.1.as_ref() != Some(&live)
+                && let Ok(j) = serde_json::to_string(&live)
+            {
+                println!("{LIVE}{j}");
+            }
+            shown = (Some(percent), Some(live));
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+/// The start mode that learns from one video on the Learn page (ADR 0024).
+pub const LEARN_FLAG: &str = "--learn-video";
+
+/// What a learning process that couldn't learn says when captions aren't there.
+pub const LEARN_NO_CAPTIONS: &str =
+    "Learning listens to what is said: press Download captions on the Audio & captions page first.";
+
+/// `backsight.exe --learn-video <file> [stages done]`: learns the stages not done yet in background
+/// mode, its words (names and the game's voice lines) and then, for a short video, its style,
+/// printing its progress like a search, `STAGE <bit>` as each is done, then `FOUND` or
+/// `FAILED <why>`. Words already read (this or an earlier, stopped run) aren't read again.
+pub fn learn_process() -> i32 {
+    let _background = system::background_mode();
+    let _ = crate::logging::init_job("learn");
+    let done: u32 = std::env::args().nth(3).and_then(|d| d.parse().ok()).unwrap_or(0);
+    let mut stages = vec![Stage::Listen];
+    if done & kb_stage::STYLE == 0 {
+        stages.push(Stage::Style);
+    }
+    let board = std::sync::Arc::new(Board::new(stages));
+    print_board(board.clone());
+    let say = |step: Step| {
+        if let Step::Log(line) = step {
+            tracing::info!("{line}");
+            println!("{LOG}{line}");
+        }
+    };
+    let line = match std::env::args().nth(2) {
+        Some(path) => match learn_from(Path::new(&path), done, &board, &say) {
+            Ok(()) => FOUND.to_owned(),
+            Err(e) => format!("{FAILED}{e}"),
+        },
+        None => format!("{FAILED}usage: {LEARN_FLAG} <file>"),
+    };
+    board.finish();
+    println!("{line}");
+    i32::from(line.starts_with(FAILED))
+}
+
+/// Learns the stages of `path` not in `done`: what is said (kept as the search keeps it, so it is
+/// read once), then the style of a short video.
+fn learn_from(path: &Path, done: u32, board: &Board, say: &dyn Fn(Step)) -> Result<(), String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (size, modified_ms) = stamp(path).ok_or_else(|| format!("Backsight can't find \"{name}\" any more."))?;
+    let info = media::probe(path).map_err(|e| unreadable(path, e))?;
+    let duration_ms = info.duration_ms.ok_or_else(|| unreadable(path, "no length".into()))?;
+    if info.audio_tracks == 0 {
+        return Err(format!("\"{name}\" has no sound, so there is nothing to hear in it."));
+    }
+    let found = Found {
+        version: VERSION,
+        source: path.to_owned(),
+        size,
+        modified_ms,
+        duration_ms,
+        length_ms: 0,
+        moments: Vec::new(),
+        helper: None,
+        used: Vec::new(),
+    };
+    // Learned before the style stage existed, too long for a style: nothing to hear again.
+    if done & kb_stage::WORDS != 0 && duration_ms > backsight_knowledge::learn::style::MOST_MS {
+        println!("{STAGE}{}", kb_stage::STYLE);
+        return Ok(());
+    }
+    let settings = backsight_config::Settings::load().unwrap_or_default();
+    let tracks = info.audio_tracks as usize;
+    // The game chosen on the Learn page helps it spell the game's own words.
+    let game: Vec<String> = Some(crate::knowledge::game(path)).filter(|g| !g.trim().is_empty()).into_iter().collect();
+    let said = said_in(&found, tracks, &settings.audio.captions_language, &game, (0, duration_ms), board, say)
+        .map_err(|e| match e {
+            NO_CAPTIONS => LEARN_NO_CAPTIONS.to_owned(),
+            LISTENING_STUCK => "Listening got nowhere for minutes, twice. Try again.".to_owned(),
+            _ => "Backsight couldn't hear what was said in this video. Try again.".to_owned(),
+        })?;
+    // Not kept (the bank busy or gone): the stage isn't done, so it is learned again.
+    const NOT_KEPT: &str = "Backsight couldn't keep what it learned from this video. Try again.";
+    if done & kb_stage::WORDS == 0 {
+        let game_sound = crate::shorts::speech_track(tracks).is_some();
+        if !crate::knowledge::learn_words(path, &crate::knowledge::segments(&said), game_sound) {
+            return Err(NOT_KEPT.to_owned());
+        }
+        println!("{STAGE}{}", kb_stage::WORDS);
+    }
+    if done & kb_stage::STYLE == 0 {
+        board.stage(Stage::Style);
+        if duration_ms <= backsight_knowledge::learn::style::MOST_MS {
+            let measures = style_of(path, tracks, duration_ms, &said)?;
+            say(Step::Log(&format!("learn: the style of {name}: {measures:?}")));
+            if !crate::knowledge::learn_style(path, &measures) {
+                return Err(NOT_KEPT.to_owned());
+            }
+        }
+        println!("{STAGE}{}", kb_stage::STYLE);
+    }
+    Ok(())
+}
+
+/// The style measures of the short video `path` (`tracks` sound tracks, `duration_ms` long, with
+/// `said` heard in it), as `backsight_knowledge::learn::style` names them.
+fn style_of(
+    path: &Path,
+    tracks: usize,
+    duration_ms: u64,
+    said: &[backsight_ai::Said],
+) -> Result<Vec<(&'static str, f64)>, String> {
+    let mut sound = Vec::new();
+    for (i, source) in sources(tracks).into_iter().enumerate() {
+        sound.push(Track { source, levels: media::audio_levels(path, i).map_err(|e| unreadable(path, e))? });
+    }
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let cuts = backsight_encode::short::shot_changes(path, &never).map_err(|e| unreadable(path, e))?;
+    Ok(style_measures(backsight_highlights::action_onset_ms(&sound), cuts.len(), duration_ms, said))
+}
+
+/// [`style_of`] once measured: the loud part's start, the number of shot changes, the length and
+/// the words heard.
+fn style_measures(
+    lead_ms: Option<u64>,
+    cuts: usize,
+    duration_ms: u64,
+    said: &[backsight_ai::Said],
+) -> Vec<(&'static str, f64)> {
+    use backsight_knowledge::learn::style;
+    let mut out = vec![(style::LENGTH, duration_ms as f64), (style::SHOT, duration_ms as f64 / (cuts + 1) as f64)];
+    if let Some(lead) = lead_ms.filter(|&l| l <= style::LEAD_MOST_MS) {
+        out.push((style::LEAD, lead as f64));
+    }
+    let words: usize = said.iter().map(|s| s.text.split_whitespace().count()).sum();
+    if words > 0 && duration_ms >= 10_000 {
+        out.push((style::WPM, (words as f64 * 60_000.0 / duration_ms as f64).round()));
+    }
+    out
+}
+
+/// The learning stage a learning process's line says is done, if it is one.
+pub fn stage_done(line: &str) -> Option<u32> {
+    line.strip_prefix(STAGE)?.trim().parse().ok()
+}
+
+/// Starts the learning process for `path`, hidden, below normal priority and ended with Backsight.
+pub fn learn_spawn(exe: &Path, path: &Path, done: u32) -> io::Result<std::process::Child> {
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let child = Command::new(exe)
+        .arg(LEARN_FLAG)
+        .arg(path)
+        .arg(done.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW)
+        .spawn()?;
+    crate::job::kill_on_exit(&child);
+    Ok(child)
+}
+
+/// Whether the captions model is there to learn what is said.
+pub fn can_listen() -> bool {
+    backsight_captions::cpu_supported()
+        && backsight_captions::model::dir().is_ok_and(|d| backsight_captions::model::installed(&d))
+}
+
+/// Whether a learning process's line is its answer: `Ok` learned, `Err` why not.
+pub fn learned(line: &str) -> Option<Result<(), String>> {
+    if line.trim_end() == FOUND.trim_end() {
+        return Some(Ok(()));
+    }
+    line.strip_prefix(FAILED).map(|e| Err(e.to_owned()))
+}
+
+/// Forgets the words read from `path`, so Start over reads them again.
+pub fn forget_words(path: &Path) {
+    if let Some(file) = store(path, "words.json")
+        && let Err(e) = fs::remove_file(&file)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!("couldn't forget the words of {}: {e}", path.display());
+    }
 }
 
 /// The progress (0-100) a search process line gives, if it is one.
@@ -1007,7 +1265,12 @@ fn stamp(path: &Path) -> Option<(u64, u64)> {
 /// extension, case-insensitively (Windows paths), so a recording and its MP4 copy share it.
 fn store(path: &Path, ext: &str) -> Option<PathBuf> {
     let dir = if cfg!(test) {
-        std::env::temp_dir().join(format!("backsight-highlights-{}", std::process::id()))
+        // Windows reuses process ids: a run's own folder, so an earlier run's leftovers can't leak in.
+        static RUN: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
+        let run = RUN.get_or_init(|| {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
+        });
+        std::env::temp_dir().join(format!("backsight-highlights-{}-{run}", std::process::id()))
     } else {
         backsight_config::app_dir().ok()?.join("highlights")
     };
@@ -1088,6 +1351,32 @@ pub fn tidy() {
     });
 }
 
+/// Once, the first time the knowledge bank is used: the words and sheets kept before it existed
+/// (`<key>.words.json`, `<key>.sheet.json`, `<key>.manual.sheet.json`) are learned from. Read
+/// only: never changed.
+pub fn backfill_knowledge() {
+    if crate::knowledge::bank().is_none_or(|b| b.meta("backfilled").is_some()) {
+        return;
+    }
+    let Some(dir) = store(Path::new("x"), "json").and_then(|f| f.parent().map(Path::to_path_buf)) else { return };
+    let (mut words, mut sheets) = (Vec::new(), Vec::new());
+    for p in fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        let name = p.to_string_lossy().into_owned();
+        let Some(bytes) = fs::read(&p).ok() else { continue };
+        if name.ends_with(".words.json") {
+            if let Ok(w) = serde_json::from_slice::<Words>(&bytes) {
+                words.push((w.source, w.said));
+            }
+        } else if name.ends_with(".sheet.json")
+            && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && let Some(source) = v["source"].as_str()
+        {
+            sheets.push((PathBuf::from(source), name.ends_with(".manual.sheet.json"), v["sheet"].clone()));
+        }
+    }
+    crate::knowledge::backfill(&words, &sheets);
+}
+
 /// The clips saved during the video whose kept file (`<key>.<ext>`) is `kept`: `<key>.saves.json`.
 fn saves(kept: &Path) -> PathBuf {
     let name = kept.file_name().unwrap_or_default().to_string_lossy();
@@ -1113,6 +1402,32 @@ fn any_copy(source: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_learning_process_answer_is_read() {
+        assert_eq!(learned(&format!("{FOUND}\r")), Some(Ok(())));
+        assert_eq!(learned(&format!("{FAILED}{LEARN_NO_CAPTIONS}")), Some(Err(LEARN_NO_CAPTIONS.to_owned())));
+        assert_eq!(learned(&format!("{FOUND}[]")), None, "a search's answer isn't one");
+        assert_eq!(learned("PROGRESS 40"), None);
+        assert_eq!(stage_done(&format!("{STAGE}2\r")), Some(2));
+        assert_eq!(stage_done("PROGRESS 2"), None);
+    }
+
+    #[test]
+    fn a_short_videos_style_is_measured_in_plain_numbers() {
+        use backsight_knowledge::learn::style;
+        let said = |text: &str| backsight_ai::Said { start_ms: 0, end_ms: 1, text: text.into() };
+        let m = style_measures(Some(2_500), 9, 30_000, &[said("one two three"), said("four five")]);
+        let get = |k| m.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+        assert_eq!(get(style::LENGTH), Some(30_000.0));
+        assert_eq!(get(style::SHOT), Some(3_000.0), "ten shots in 30 s");
+        assert_eq!(get(style::LEAD), Some(2_500.0));
+        assert_eq!(get(style::WPM), Some(10.0), "5 words in half a minute");
+        let quiet = style_measures(None, 0, 8_000, &[said("hi")]);
+        assert!(quiet.iter().all(|(n, _)| *n != style::LEAD && *n != style::WPM), "{quiet:?}");
+        let late = style_measures(Some(47_000), 0, 58_000, &[]);
+        assert!(late.iter().all(|(n, _)| *n != style::LEAD), "first loud at its end: no lead-in");
+    }
 
     #[test]
     fn forward_and_back_slashes_are_one_key() {
@@ -1150,6 +1465,7 @@ mod tests {
             length_ms: 30_000,
             moments: vec![Moment { start_ms: 0, end_ms: 30_000, score: 100, reasons: vec![Reason::Marker] }],
             helper: None,
+            used: Vec::new(),
         };
         let found = vec![found];
         let out = format!("some log\n{PROGRESS}40\n{NEXT}\n{FOUND}{}\n", serde_json::to_string(&found).unwrap());
@@ -1295,6 +1611,7 @@ mod tests {
             length_ms: 30_000,
             moments: vec![],
             helper: None,
+            used: Vec::new(),
         };
         keep(&found);
         assert_eq!(kept(&file, 30_000), Some(found));
@@ -1314,6 +1631,7 @@ mod tests {
             length_ms: 30_000,
             moments: vec![],
             helper: None,
+            used: Vec::new(),
         });
         assert!(kept(&dir.join("rec.mkv"), 30_000).is_some(), "the MKV finds its MP4 copy's result");
         tidy();
@@ -1435,6 +1753,7 @@ mod tests {
             length_ms: 30_000,
             moments: vec![Moment { start_ms: 30_000, end_ms: 60_000, score: 100, reasons: vec![Reason::Marker] }],
             helper: None,
+            used: Vec::new(),
         };
         // The words, as an earlier search wrote them down.
         // Read by a better model than highlights use: still used, never read again.
@@ -1483,5 +1802,44 @@ mod tests {
         assert_eq!((h.asked, h.words, h.note), (false, 5, None), "an online one waits for the user's go-ahead");
         assert_eq!(ask(&[], &shorts("off", "")), None, "no helper set up");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_was_kept_before_the_bank_is_learned_once_and_never_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = format!("Backfill Test {}", std::process::id());
+        let mut kept = Vec::new();
+        for n in 0..3u8 {
+            let video = dir.path().join(format!("{game} 2026-11-0{} 10.00.00.mp4", n + 1));
+            fs::write(&video, [n; 32]).unwrap();
+            let said =
+                vec![backsight_ai::Said { start_ms: 5_000, end_ms: 6_000, text: "We pushed with Sova again.".into() }];
+            let w = Words {
+                source: video.clone(),
+                size: 32,
+                modified_ms: 0,
+                said,
+                read_ms: u64::MAX,
+                language: auto(),
+                model: standard(),
+            };
+            let file = store(&video, "words.json").unwrap();
+            fs::write(&file, serde_json::to_vec(&w).unwrap()).unwrap();
+            kept.push(file);
+            if n == 0 {
+                let sheet = serde_json::json!({ "from": "0-30000", "rows": [{ "start_ms": 1000, "end_ms": 30000, "keep": false }] });
+                keep_sheet(&video, false, &sheet);
+                kept.push(store(&video, "sheet.json").unwrap());
+            }
+        }
+        let before: Vec<Vec<u8>> = kept.iter().map(|f| fs::read(f).unwrap()).collect();
+        backfill_knowledge();
+        let first = dir.path().join(format!("{game} 2026-11-01 10.00.00.mp4"));
+        assert_eq!(crate::knowledge::brief(&first).name_list(), ["Sova"], "names heard in three videos");
+        let bank = crate::knowledge::bank().unwrap();
+        assert!(bank.meta("backfilled").is_some());
+        assert!(bank.fixes().iter().any(|&(_, n)| n == 2), "the sheet: one untick and one edge moved");
+        let after: Vec<Vec<u8>> = kept.iter().map(|f| fs::read(f).unwrap()).collect();
+        assert_eq!(before, after, "read, never changed");
     }
 }

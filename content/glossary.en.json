@@ -734,15 +734,80 @@
     "short": "Asks the AI helper a tiny made-up question.",
     "eli5": "Checks the address, key and model with a short example about a made-up game. An online service may charge a tiny amount for it."
   },
+  "learn-page": {
+    "term": "Learn",
+    "short": "Teach Backsight your games with videos.",
+    "eli5": "Add your recordings or other people's videos of a game. Backsight learns the names said in it, the game's own voice lines and where its health bars sit, so captions and shorts of that game get better. All of it stays on this PC."
+  },
+  "learn-game": {
+    "term": "Which game is this?",
+    "short": "Keeps what is learned with that game.",
+    "eli5": "What Backsight learns from this video goes with the game you pick, so it helps every video of that game. Backsight guesses from the file name; change it if it guessed wrong."
+  },
+  "learn-whose": {
+    "term": "Whose video?",
+    "short": "Your own videos count most.",
+    "eli5": "What Backsight learns from your own videos weighs most. Other people's videos teach it too, but never override what your own videos say."
+  },
+  "learn-whose-mine": {
+    "term": "Mine",
+    "short": "You recorded it.",
+    "eli5": "What Backsight learns from it counts fully, like your own recordings."
+  },
+  "learn-whose-other": {
+    "term": "Someone else's",
+    "short": "Another creator's video, such as a download.",
+    "eli5": "Backsight learns from it at half weight, and your own videos always win over it."
+  },
+  "learn-folder": {
+    "term": "Learning videos folder",
+    "short": "Where videos downloaded on the Learn page go.",
+    "eli5": "By default Backsight uses Videos\\Backsight Learning, next to your clips, so these videos never mix with your own. The Library doesn't show them."
+  },
+  "learn-link": {
+    "term": "Paste a video's link",
+    "short": "Download only videos you may download. YouTube's terms apply.",
+    "eli5": "Copy a video's address from YouTube or another video site and paste it here. Backsight downloads it into your learning videos folder, up to 1080p. YouTube's terms say videos should only be downloaded with its own button, so download only videos you're allowed to."
+  },
+  "learn-downloader": {
+    "term": "Get the downloader",
+    "short": "Two free tools that download videos by their link.",
+    "eli5": "Backsight fetches yt-dlp and Deno, about 66 MB, from their own pages on GitHub and checks that they arrived whole. It keeps them up to date by itself, so links keep working when YouTube changes. You can remove them any time at the bottom of this page."
+  },
+  "learn-resume": {
+    "term": "Resume",
+    "short": "Goes on learning where it stopped.",
+    "eli5": "What Backsight already heard in this video is kept, so it carries on from there instead of listening to it all again."
+  },
+  "learn-start-over": {
+    "term": "Start over",
+    "short": "Forgets what this video taught and learns it again.",
+    "eli5": "What Backsight learned only from this video goes, and it listens to the whole video again from the start. If the video helped find the game's health bars for shorts, that map is learned again from the next shorts. The video file stays where it is."
+  },
+  "learn-learned": {
+    "term": "What Backsight learned",
+    "short": "What this video taught: names, game lines, style.",
+    "eli5": "These are the names and the game's own lines Backsight heard in this video and, for a short video, its style: how soon it gets loud, how often the shot changes, how fast people talk. A game line is used once it was heard in three videos of the game, and a style once three short videos have it, so one odd video can't steer it. Press This was wrong on anything that shouldn't be used."
+  },
+  "learn-delete-keep": {
+    "term": "Delete the video, keep what was learned",
+    "short": "Removes the file; what was learned stays.",
+    "eli5": "The video file goes to the Recycle Bin: empty it to get the space back. What Backsight learned from it stays and keeps helping. It can't be learned from again afterwards."
+  },
+  "learn-forget": {
+    "term": "Forget this video",
+    "short": "Removes it and what was learned only from it.",
+    "eli5": "The video leaves this list and anything Backsight learned only from it is forgotten. The video file itself stays where it is."
+  },
   "shorts-ai-sent": {
     "term": "See what's sent",
     "short": "Shows exactly what the AI helper gets.",
-    "eli5": "The words said with their times, the game's name, your markers and Backsight's own picks. Never your video, your sound, file names or your Windows user name."
+    "eli5": "The words said with their times, the game's name, your markers, Backsight's own picks and a short note of what it learned from your earlier videos of that game. Never your video, your sound, file names or your Windows user name."
   },
   "shorts-ai-consent": {
     "term": "Before you connect an AI helper",
     "short": "What is sent, where, and what it may cost.",
-    "eli5": "Only the words said in the video with their times, the game's name, your markers and Backsight's own picks. Never your video, sound, file names or Windows user name. With separate audio tracks on, only your microphone's words, as the game sound can hold friends' voices."
+    "eli5": "Only the words said in the video with their times, the game's name, your markers, Backsight's own picks and a short note of what it learned from earlier videos of that game. Never your video, sound, file names or Windows user name. A recording with its own microphone track sends only your microphone's words and no note, as the game sound can hold friends' voices."
   },
   "shorts-ai-status": {
     "term": "Status",

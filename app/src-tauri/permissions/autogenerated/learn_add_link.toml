@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-add-link"
+description = "Enables the learn_add_link command without any pre-configured scope."
+commands.allow = ["learn_add_link"]
+
+[[permission]]
+identifier = "deny-learn-add-link"
+description = "Denies the learn_add_link command without any pre-configured scope."
+commands.deny = ["learn_add_link"]

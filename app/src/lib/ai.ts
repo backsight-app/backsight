@@ -189,8 +189,9 @@ export async function aiTest(provider: string, model: string, address: string): 
   return "Preview mode: nothing was sent.";
 }
 
-export async function aiSetKey(provider: string, key: string) {
-  if (isTauri()) return invoke("ai_set_key", { provider, key });
+/** Keeps the key for `provider`, bound to `address` (its own when empty): it's sent nowhere else. */
+export async function aiSetKey(provider: string, key: string, address: string) {
+  if (isTauri()) return invoke("ai_set_key", { provider, key, address });
   pretend.keys.set(provider, key.trim());
 }
 

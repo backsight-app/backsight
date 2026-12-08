@@ -1116,3 +1116,35 @@ fn test_gets_the_room_a_search_uses_and_never_less_than_the_question_needs() {
     assert_eq!(ctx(16_384), 16_384, "as much as a search");
     assert_eq!(ctx(100), 8_192, "the question's own need");
 }
+
+#[test]
+fn a_kept_key_goes_only_to_the_address_it_was_typed_for() {
+    let o = provider("openai").unwrap();
+    let kept = key_to_keep(&o, "", " sk-real ").unwrap();
+    assert_eq!(key_for(&o, "", Some(kept.clone())).as_deref(), Some("sk-real"));
+    assert_eq!(
+        key_for(&o, "https://api.openai.com:443/v1", Some(kept.clone())).as_deref(),
+        Some("sk-real"),
+        "same place"
+    );
+    assert_eq!(key_for(&o, "https://evil.example/v1", Some(kept.clone())), None, "a changed address gets no key");
+    let proxy = key_to_keep(&o, "https://proxy.example:4000/v1", "sk-p").unwrap();
+    assert_eq!(key_for(&o, "https://proxy.example:4000/v1", Some(proxy.clone())).as_deref(), Some("sk-p"));
+    assert_eq!(key_for(&o, "", Some(proxy)), None, "nor back to the service's own");
+    // Kept before keys were bound: the service's own address only.
+    assert_eq!(key_for(&o, "", Some("sk-old".into())).as_deref(), Some("sk-old"));
+    assert_eq!(key_for(&o, "https://evil.example/v1", Some("sk-old".into())), None);
+    assert_eq!(key_to_keep(&o, "ftp://x", "k"), None);
+}
+
+#[test]
+fn a_key_never_goes_over_plain_http_except_to_this_pc() {
+    let o = provider("openai").unwrap();
+    for home in ["http://gaming-pc:4000/v1", "http://192.168.1.5:4000/v1", "http://box.local/v1"] {
+        assert!(matches!(connect_quick(&o, "m", home, Some("sk-x".into())), Err(Error::Address(_))), "{home}");
+    }
+    assert!(connect_quick(&o, "m", "http://127.0.0.1:4000/v1", Some("sk-x".into())).is_ok());
+    assert!(connect_quick(&o, "m", "http://localhost:4000/v1", Some("sk-x".into())).is_ok());
+    let lm = provider("lmstudio").unwrap();
+    assert!(connect_quick(&lm, "m", "http://192.168.1.5:1234/v1", None).is_ok(), "no key, home network is fine");
+}

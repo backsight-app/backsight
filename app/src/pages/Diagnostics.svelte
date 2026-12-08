@@ -103,7 +103,7 @@
   {#if isTauri()}
     <div class="notice info">
       <Icon name="info" size={18} />
-      <span>Something wrong? Attach the files in the logs folder to a new issue at github.com/backsight-app/backsight/issues. Your name and file names are taken out.</span>
+      <span>Something wrong? On Home, click Save a problem report and attach it to a new issue at github.com/backsight-app/backsight/issues: your name and file names are taken out of it. The logs folder has more detail, but not every file in it is cleaned, so read one before sharing it.</span>
       <button type="button" class="btn" onclick={() => invoke("open_logs_folder")}>Open logs folder</button>
     </div>
   {/if}

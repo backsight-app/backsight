@@ -22,6 +22,9 @@ pub struct Item {
     /// A plain sentence about how it was made (x264 stood in for the graphics card).
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
+    /// What the knowledge bank changed in it (ADR 0022), each with "This was wrong".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    used: Vec<backsight_knowledge::Used>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,7 +62,7 @@ fn changed(app: &AppHandle) {
 fn set(q: &mut Queue, request: &Request, state: State) {
     match q.items.iter_mut().rev().find(|i| &i.request == request) {
         Some(item) => item.state = state,
-        None => q.items.push(Item { request: request.clone(), state, note: None }),
+        None => q.items.push(Item { request: request.clone(), state, note: None, used: Vec::new() }),
     }
 }
 
@@ -203,12 +206,12 @@ fn run(app: &AppHandle, exe: &Path, request: &Request) {
     match answer {
         // Stopped just after it was made: it is made all the same.
         Some(Ok(path)) => {
-            set_note(request, note);
+            set_note(request, note, &out);
             done(app, request, Ok(path));
         }
         _ if cancelled => changed(app),
         Some(answer) => {
-            set_note(request, note);
+            set_note(request, note, &out);
             done(app, request, answer);
         }
         None if put_back || app.state::<crate::Engine>().quitting.load(Relaxed) => changed(app),
@@ -216,9 +219,10 @@ fn run(app: &AppHandle, exe: &Path, request: &Request) {
     }
 }
 
-fn set_note(request: &Request, note: Option<String>) {
+fn set_note(request: &Request, note: Option<String>, out: &str) {
     if let Some(item) = queue().items.iter_mut().rev().find(|i| &i.request == request) {
         item.note = note;
+        item.used = out.lines().filter_map(shorts::used).collect();
     }
 }
 
@@ -245,12 +249,22 @@ fn done(app: &AppHandle, request: &Request, answer: Result<PathBuf, String>) {
 
 /// Makes these shorts, one after another, in the background; the sheet follows `shorts-changed`.
 #[tauri::command]
-pub fn make_shorts(app: AppHandle, mut requests: Vec<Request>) -> Result<(), String> {
-    if requests.iter().any(|r| !r.source.is_file()) {
-        return Err("Backsight can't find that video any more.".into());
+pub async fn make_shorts(app: AppHandle, requests: Vec<Request>) -> Result<(), String> {
+    // Off the window's thread: framing reads the knowledge bank, which may wait for a helper process.
+    tauri::async_runtime::spawn_blocking(move || ask_for(&app, requests)).await.map_err(|e| e.to_string())?
+}
+
+fn ask_for(app: &AppHandle, mut requests: Vec<Request>) -> Result<(), String> {
+    // A sheet holds a few dozen; this only stops a runaway caller filling the queue.
+    if requests.len() > 200 {
+        return Err("That's too many shorts at once. Pick 200 or fewer.".into());
     }
-    if requests.iter().any(|r| r.end_ms <= r.start_ms || r.end_ms - r.start_ms > 180_000) {
-        return Err("A short is between 1 second and 3 minutes long.".into());
+    for r in &requests {
+        backsight_engine::library::picked_file(&r.source)?;
+    }
+    let longest = backsight_encode::short::LONGEST_MS;
+    if requests.iter().any(|r| r.end_ms <= r.start_ms || r.end_ms - r.start_ms > longest) {
+        return Err(format!("A short is between 1 second and {} minutes long.", longest / 60_000));
     }
     // How each is framed is Backsight's to say (the setting, the game's webcam box), not the window's.
     let settings = backsight_config::Settings::load().unwrap_or_default();
@@ -260,7 +274,7 @@ pub fn make_shorts(app: AppHandle, mut requests: Vec<Request>) -> Result<(), Str
     requests.into_iter().for_each(|r| ask(&mut q, r));
     WAKE.notify_one();
     drop(q);
-    changed(&app);
+    changed(app);
     Ok(())
 }
 
@@ -306,6 +320,8 @@ static PENDING: Mutex<Vec<(String, serde_json::Value)>> = Mutex::new(Vec::new())
 static PENDING_WAKE: Condvar = Condvar::new();
 /// One writer at a time, so an older edit never lands after a newer one.
 static WRITING: Mutex<()> = Mutex::new(());
+/// The same for the fix counts fed to the knowledge bank, taken before `WRITING` is let go.
+static FEEDING: Mutex<()> = Mutex::new(());
 
 /// Whether two sheet keys name the same sheet on disk (a recording and its MP4 copy share one).
 fn same_sheet(a: &str, b: &str) -> bool {
@@ -319,16 +335,31 @@ fn pending() -> MutexGuard<'static, Vec<(String, serde_json::Value)>> {
 
 /// Writes every pending sheet now.
 fn flush_sheets() {
-    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    for (key, sheet) in std::mem::take(&mut *pending()) {
-        let (path, manual) = sheet_key(&key);
-        backsight_engine::highlights::keep_sheet(&path, manual, &sheet);
+    let one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let written: Vec<_> = std::mem::take(&mut *pending())
+        .into_iter()
+        .map(|(key, sheet)| {
+            let (path, manual) = sheet_key(&key);
+            backsight_engine::highlights::keep_sheet(&path, manual, &sheet);
+            (path, manual, sheet)
+        })
+        .collect();
+    // Counted after the sheets are on disk (the bank may wait for a helper process), in their order.
+    let _feeding = FEEDING.lock().unwrap_or_else(PoisonError::into_inner);
+    drop(one);
+    for (path, manual, sheet) in written {
+        backsight_engine::knowledge::feed_sheet(&path, manual, &sheet);
     }
 }
 
 /// Keeps the sheet's edits for `path` (titles, edges, which to keep), also after a restart.
 #[tauri::command]
 pub fn save_sheet(path: String, sheet: serde_json::Value) {
+    // A real sheet is a few KB; a huge one would only fill the drive and slow every read.
+    if sheet.to_string().len() > 1 << 20 {
+        tracing::warn!("shorts: a sheet over 1 MB wasn't kept");
+        return;
+    }
     static WRITER: std::sync::Once = std::sync::Once::new();
     WRITER.call_once(|| {
         std::thread::spawn(|| {
@@ -384,26 +415,49 @@ pub struct FacecamInfo {
 
 fn game(path: &Path) -> Result<String, String> {
     let settings = backsight_config::Settings::load().unwrap_or_default();
-    let folder = settings.general.video_dir().ok_or("Pick a folder for clips on Backsight's General page.")?;
-    Ok(shorts::game_of(path, &folder))
+    settings.general.video_dir().ok_or("Pick a folder for clips on Backsight's General page.")?;
+    Ok(backsight_engine::knowledge::game(path))
 }
 
 #[tauri::command]
-pub fn facecam_for(path: String) -> Result<FacecamInfo, String> {
-    let game = game(Path::new(&path))?;
-    Ok(FacecamInfo { facecam: shorts::facecam_of(&game), kind: shorts::video_kind_of(&game), game })
+pub async fn facecam_for(path: String) -> Result<FacecamInfo, String> {
+    // Off the window's thread, like every command that reads the knowledge bank.
+    tauri::async_runtime::spawn_blocking(move || {
+        let game = game(Path::new(&path))?;
+        Ok(FacecamInfo { facecam: shorts::facecam_of(&game), kind: shorts::video_kind_of(&game), game })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Remembers the kind of video chosen for `path`'s game, suggested for its next videos.
 #[tauri::command]
-pub fn set_video_kind(path: String, kind: String) -> Result<(), String> {
-    shorts::remember_video_kind(&game(Path::new(&path))?, &kind)
+pub async fn set_video_kind(path: String, kind: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || shorts::remember_video_kind(&game(Path::new(&path))?, &kind))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Remembers (or with `None` forgets) the webcam box for `path`'s game.
 #[tauri::command]
-pub fn set_facecam(path: String, facecam: Option<backsight_encode::framing::Facecam>) -> Result<(), String> {
-    shorts::remember_facecam(&game(Path::new(&path))?, facecam)
+pub async fn set_facecam(path: String, facecam: Option<backsight_encode::framing::Facecam>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        shorts::remember_facecam(&game(Path::new(&path))?, facecam)?;
+        // Counted as a fix in the sheet (the plan's fix counter).
+        backsight_engine::knowledge::crop_moved(Path::new(&path));
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// "This was wrong" on a line saying what the knowledge bank changed: its facts stop steering at once.
+#[tauri::command]
+pub async fn knowledge_wrong(facts: Vec<i64>) -> Result<(), String> {
+    // Off the window's thread: the bank may wait for a helper process that is writing.
+    tauri::async_runtime::spawn_blocking(move || backsight_engine::knowledge::wrong(&facts))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// A still of the video (a JPEG of the keyframe about 10 % in, or at `at_ms`) to draw the webcam
@@ -411,10 +465,11 @@ pub fn set_facecam(path: String, facecam: Option<backsight_encode::framing::Face
 #[tauri::command]
 pub async fn video_still(path: String, at_ms: Option<u64>) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        backsight_engine::library::picked_file(Path::new(&path))?;
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Relaxed);
         let tmp = std::env::temp_dir().join(format!("backsight-still-{}-{n}.jpg", std::process::id()));
-        let made = backsight_encode::media::thumbnail_at(Path::new(&path), &tmp, at_ms)
+        let made = backsight_engine::media_child::thumbnail_at(Path::new(&path), &tmp, at_ms)
             .and_then(|()| std::fs::read(&tmp).map_err(|e| e.to_string()));
         let _ = std::fs::remove_file(&tmp);
         made.map(tauri::ipc::Response::new).map_err(|e| {

@@ -26,6 +26,8 @@ pub enum Stage {
     Ask,
     /// Checking and saving the picks.
     Check,
+    /// Learning a short video's style (the Learn page): when it gets loud, how often the shot changes.
+    Style,
 }
 
 /// What the window shows while a search works.
@@ -201,6 +203,7 @@ fn weight(stage: Stage) -> f64 {
         Stage::Load => 0.0,
         Stage::Ask => 24.0,
         Stage::Check => 1.0,
+        Stage::Style => 10.0,
     }
 }
 
@@ -500,6 +503,8 @@ fn line(n: &Now, now: Instant, slow: bool) -> String {
             }
         }
         (Stage::Check, ..) => "Checking and saving the picks".into(),
+        (Stage::Style, ..) => "Measuring the style: when it gets loud and how often the shot changes".into(),
+        (Stage::Listen, None, _) => "Getting ready to listen to what's said".into(),
         _ if slow => "Still checking the sound. Your PC is busy, so this goes slowly.".into(),
         _ => "Checking the sound for loud moments".into(),
     }
@@ -632,6 +637,8 @@ mod tests {
         let b = Board::new(vec![Sound, Listen, Load, Ask, Check]);
         let now = Instant::now();
         assert_eq!(b.render(now).1.line, "Checking the sound for loud moments");
+        let learn = Board::new(vec![Listen]);
+        assert_eq!(learn.render(now).1.line, "Getting ready to listen to what's said");
         b.listen_piece(2_030_000, 600_000, 300_000, 44.0);
         b.listening.percent.store(50, Relaxed);
         let (p, live) = b.render(Instant::now());

@@ -13,10 +13,11 @@ Contents
   1. FFmpeg and the libraries it is built with
   2. The Rust standard library
   3. Microsoft WebView2 SDK (loader)
-  4. Rust crates
+  4. Rust crates (among them SQLite, which is in the public domain, built into rusqlite)
   5. JavaScript in Backsight's window
   6. NSIS (the installer)
   7. Speech models (downloaded only when you press Download captions)
+  8. The video downloader (downloaded only when you press Get the downloader)
 
 This file is made by scripts/third-party-notices.ps1; don't edit it by hand.
 

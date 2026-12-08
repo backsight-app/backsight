@@ -74,6 +74,14 @@ pub struct Shorts {
     /// older files: the default.
     #[serde(default = "default_caption_style")]
     pub caption_style: String,
+    /// The most the knowledge bank (ADR 0022) holds, in MB; past it the oldest evidence goes.
+    /// Missing from older files: the default.
+    #[serde(default = "default_knowledge_mb")]
+    pub knowledge_mb: u64,
+}
+
+fn default_knowledge_mb() -> u64 {
+    default_shorts().knowledge_mb
 }
 
 fn default_title_on_screen() -> bool {
@@ -119,6 +127,10 @@ pub struct General {
     pub video_folder: String,
     /// Empty means `Pictures\Backsight`.
     pub screenshot_folder: String,
+    /// Where downloaded videos to learn from go (ADR 0024). Empty means `Videos\Backsight Learning`.
+    /// Missing from older files: then empty.
+    #[serde(default)]
+    pub learn_folder: String,
     pub start_with_windows: bool,
     pub minimize_to_tray: bool,
     /// Backsight's own pop-up for every action (ADR 0010).
@@ -335,6 +347,15 @@ impl General {
             return Some(PathBuf::from(&self.video_folder));
         }
         directories::UserDirs::new()?.video_dir().map(|d| d.join("Backsight"))
+    }
+
+    /// Where downloaded videos to learn from go: `learn_folder`, or `Videos\Backsight Learning`
+    /// when it's empty (beside the clips folder, so they never mix with the user's own clips).
+    pub fn learn_dir(&self) -> Option<PathBuf> {
+        if !self.learn_folder.is_empty() {
+            return Some(PathBuf::from(&self.learn_folder));
+        }
+        directories::UserDirs::new()?.video_dir().map(|d| d.join("Backsight Learning"))
     }
 
     /// Where screenshots go: `screenshot_folder`, or `Pictures\Backsight` when it's empty.

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-forget"
+description = "Enables the learn_forget command without any pre-configured scope."
+commands.allow = ["learn_forget"]
+
+[[permission]]
+identifier = "deny-learn-forget"
+description = "Denies the learn_forget command without any pre-configured scope."
+commands.deny = ["learn_forget"]

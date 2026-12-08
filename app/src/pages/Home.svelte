@@ -233,12 +233,19 @@
   let lastSeen: string | null | undefined;
   let saved = $state<LibraryItem | null>(null);
   let hideSaved: ReturnType<typeof setTimeout> | undefined;
+  // "<clip> (vertical).mp4", or "<clip> (vertical) (2).mp4" when that name was taken.
+  const copyOf = (path: string, clip: string) => path.startsWith(clip.replace(/\.[^.\\/]+$/, "") + " (vertical)");
+  // The last clips given a card (kept after the card hides: a vertical copy can take a while,
+  // and another clip may be saved meanwhile).
+  let carded: string[] = [];
   $effect(() => {
     const newest = feed.lib?.items[0];
     if (!feed.lib) return;
-    // A vertical copy follows its clip: one card per save.
-    if (lastSeen !== undefined && newest && newest.path !== lastSeen && newest.kind === "video" && !newest.path.includes(" (vertical).")) {
+    // A vertical copy follows its clip: one card per save. With vertical only, the wide clip is
+    // hidden before the Library sees it, so the copy is the card.
+    if (lastSeen !== undefined && newest && newest.path !== lastSeen && newest.kind === "video" && !carded.some((c) => copyOf(newest.path, c))) {
       saved = newest;
+      carded = [newest.path, ...carded.slice(0, 7)];
       clearTimeout(hideSaved);
       hideSaved = setTimeout(() => (saved = null), 8000);
     }
@@ -249,8 +256,7 @@
   const savedCard = $derived.by(() => {
     if (!saved) return null;
     const items = feed.lib?.items ?? [];
-    const vertical = saved.path.replace(/\.[^.\\/]+$/, "") + " (vertical).";
-    return items.find((i) => i.path === saved!.path) ?? items.find((i) => i.path.startsWith(vertical)) ?? { ...saved, thumbnail: null };
+    return items.find((i) => i.path === saved!.path) ?? items.find((i) => copyOf(i.path, saved!.path)) ?? { ...saved, thumbnail: null };
   });
 
   const micOn = $derived(s.audio.microphone);

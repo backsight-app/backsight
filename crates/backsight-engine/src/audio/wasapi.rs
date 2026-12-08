@@ -283,7 +283,7 @@ impl Device {
                     // `qpc` is already in 100 ns units. Without a usable stamp, assume the packet follows on.
                     let time = timeline.packet_time(qpc, flag(AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR), now());
                     let p = timeline.place(time, frames.into());
-                    let audible = !flag(AUDCLNT_BUFFERFLAGS_SILENT);
+                    let audible = !flag(AUDCLNT_BUFFERFLAGS_SILENT) && !data.is_null();
                     let samples = audible
                         .then(|| std::slice::from_raw_parts(data as *const f32, frames as usize * CHANNELS as usize));
                     deliver(stop, on_audio, start, p, samples, frames.into());

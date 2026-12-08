@@ -1,7 +1,7 @@
 //! Global hotkeys through Raw Input on a message-only window: no hooks, no injection, so
 //! nothing for anti-cheat to flag (ADR 0007). Gotchas are in `docs/reference/platform-notes.md`.
 
-use crate::hotkeys::{Event, Input, Matcher, Modifier};
+use crate::hotkeys::{AltGr, Event, Input, Matcher, Modifier};
 use backsight_config::{Action, Hotkey};
 use std::{
     collections::BTreeMap,
@@ -306,12 +306,14 @@ fn run(
     // layout (scan code 0x10 is VK_A on AZERTY). Bounded by the number of key names.
     let mut vks: Vec<(&'static str, u16)> = Vec::with_capacity(16);
     let mut polling = false;
+    let mut altgr = AltGr::default();
     // SAFETY: standard message loop on this thread's queue; GetMessageW returns 0 on WM_QUIT
     // and -1 on error, both of which end the loop.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         match msg.message {
             WM_INPUT => {
                 for (input, down, vk) in read_input(msg.lParam).into_iter().flatten() {
+                    let Some((input, down)) = altgr.filter(input, down, msg.time) else { continue };
                     match input {
                         Input::Modifier(m) if down => since[m as usize] = msg.time,
                         Input::Key(key) if down => {

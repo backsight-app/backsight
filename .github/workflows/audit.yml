@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 22
-      - run: cargo install cargo-audit --locked
+      - run: cargo install cargo-audit --version 0.22.2 --locked
       # Counts come from the JSON reports: a tool that fails to run fails the job without an issue.
       - name: Audit
         id: audit

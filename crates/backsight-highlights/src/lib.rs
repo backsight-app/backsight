@@ -34,7 +34,7 @@ const LIVELY_DB: f32 = 2.5;
 const LIVELY_BEST: f32 = PICK_DB * 5.0 - 1.0;
 /// How long before a loud stretch begins its moment opens. The stretch is found 1.5 s late
 /// (excitement holds for 2 s first), so this is about 3.5 s of lead-in.
-const LEAD_IN_MS: u64 = 5_000;
+pub const LEAD_IN_MS: u64 = 5_000;
 
 /// What a sound track holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +118,9 @@ pub struct Ask {
     pub length_ms: u64,
     /// At most this many moments.
     pub most: usize,
+    /// How long before a loud stretch begins its moment opens: [`LEAD_IN_MS`], or what the user's
+    /// favourite shorts of the game do ([`action_onset_ms`]).
+    pub lead_ms: u64,
 }
 
 /// A moment before it gets its window: when it peaks, how good it is, why.
@@ -203,7 +206,7 @@ pub fn find(tracks: &[Track], markers_ms: &[u64], saved_ms: &[u64], duration_ms:
     peaks.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.at_ms.cmp(&b.at_ms)));
     let mut out: Vec<Moment> = Vec::new();
     for p in peaks {
-        let (start_ms, end_ms) = window(p.at_ms, p.onset_ms, duration_ms, ask.length_ms);
+        let (start_ms, end_ms) = window(p.at_ms, p.onset_ms, duration_ms, ask.length_ms, ask.lead_ms);
         let (start_ms, end_ms) = (quietest(quiet, start_ms, duration_ms), quietest(quiet, end_ms, duration_ms));
         // Never longer than asked (a 3-minute highlight must stay a short).
         let end_ms = end_ms.min(start_ms + ask.length_ms);
@@ -224,6 +227,17 @@ pub fn find(tracks: &[Track], markers_ms: &[u64], saved_ms: &[u64], duration_ms:
         }
     }
     out
+}
+
+/// When the first loud stretch of a (short) video begins, loud the way [`find`] means it, so in a
+/// short someone made it is the lead-in they gave its action (not its loudest point: a clutch
+/// short builds to its last kill); `None` when nothing gets loud (music or loud sound throughout).
+pub fn action_onset_ms(tracks: &[Track]) -> Option<u64> {
+    let excited: Vec<(Source, Vec<f32>)> = tracks.iter().map(|t| (t.source, excitement(&t.levels))).collect();
+    let steps = excited.iter().map(|(_, e)| e.len()).max().unwrap_or(0);
+    let at = |i: usize| -> f32 { excited.iter().map(|(s, e)| s.weight() * e.get(i).copied().unwrap_or(0.0)).sum() };
+    let first = (0..steps).find(|&i| at(i) >= PICK_DB)?;
+    Some(onset(&excited, first) as u64 * STEP_MS)
 }
 
 /// Where the loud stretch holding step `i` begins, on the tracks loud there (a voice talking
@@ -250,12 +264,12 @@ fn onset(excited: &[(Source, Vec<f32>)], i: usize) -> usize {
 /// `length_ms` around `at_ms`, kept inside the file: two thirds before it, or, for a loud stretch
 /// beginning at `onset_ms`, from [`LEAD_IN_MS`] before that (a short loses viewers in its first
 /// seconds, so it opens just before the action, not on a long build-up).
-fn window(at_ms: u64, onset_ms: Option<u64>, duration_ms: u64, length_ms: u64) -> (u64, u64) {
+fn window(at_ms: u64, onset_ms: Option<u64>, duration_ms: u64, length_ms: u64, lead_ms: u64) -> (u64, u64) {
     if length_ms >= duration_ms {
         return (0, duration_ms);
     }
     let build_up = at_ms.saturating_sub(length_ms * 2 / 3);
-    let start = onset_ms.map_or(build_up, |o| o.saturating_sub(LEAD_IN_MS).max(build_up));
+    let start = onset_ms.map_or(build_up, |o| o.saturating_sub(lead_ms).max(build_up));
     let start = start.min(duration_ms - length_ms);
     (start, start + length_ms)
 }
@@ -362,7 +376,7 @@ fn excitement(levels: &[f32]) -> Vec<f32> {
 mod tests {
     use super::*;
 
-    const ASK: Ask = Ask { length_ms: 30_000, most: 5 };
+    const ASK: Ask = Ask { length_ms: 30_000, most: 5, lead_ms: LEAD_IN_MS };
 
     /// `minutes` of steady sound at `db`, with `(second, seconds, louder by)` bursts.
     fn levels(minutes: u64, db: f32, bursts: &[(u64, u64, f32)]) -> Vec<f32> {
@@ -466,17 +480,31 @@ mod tests {
     }
 
     #[test]
+    fn the_action_of_a_short_begins_where_it_first_gets_loud() {
+        // 45 s at -30 dB, loud from 12 s to 20 s, louder still from 38 s to 44 s (the last kill).
+        let t = [game(levels(1, -30.0, &[(12, 8, 10.0), (38, 6, 16.0)])[..90].to_vec())];
+        let onset = action_onset_ms(&t).unwrap();
+        assert!((11_000..=14_000).contains(&onset), "{onset}");
+        assert_eq!(action_onset_ms(&[game(levels(1, -30.0, &[]))]), None, "never loud");
+    }
+
+    #[test]
     fn windows_stay_inside_the_file() {
-        assert_eq!(window(5_000, None, 600_000, 30_000), (0, 30_000));
-        assert_eq!(window(599_000, None, 600_000, 30_000), (570_000, 600_000));
-        assert_eq!(window(100_000, None, 20_000, 30_000), (0, 20_000), "a short file is one moment");
-        assert_eq!(window(100_000, Some(95_000), 600_000, 30_000), (90_000, 120_000), "just before the loud part");
+        assert_eq!(window(5_000, None, 600_000, 30_000, LEAD_IN_MS), (0, 30_000));
+        assert_eq!(window(599_000, None, 600_000, 30_000, LEAD_IN_MS), (570_000, 600_000));
+        assert_eq!(window(100_000, None, 20_000, 30_000, LEAD_IN_MS), (0, 20_000), "a short file is one moment");
         assert_eq!(
-            window(100_000, Some(40_000), 600_000, 30_000),
+            window(100_000, Some(95_000), 600_000, 30_000, LEAD_IN_MS),
+            (90_000, 120_000),
+            "just before the loud part"
+        );
+        assert_eq!(
+            window(100_000, Some(40_000), 600_000, 30_000, LEAD_IN_MS),
             (80_000, 110_000),
             "a long loud stretch still keeps its loudest point"
         );
-        assert_eq!(window(599_000, Some(598_000), 600_000, 30_000), (570_000, 600_000), "inside the file");
+        assert_eq!(window(599_000, Some(598_000), 600_000, 30_000, LEAD_IN_MS), (570_000, 600_000), "inside the file");
+        assert_eq!(window(100_000, Some(95_000), 600_000, 30_000, 2_000), (93_000, 123_000), "a learned lead-in");
         let t = [game(levels(1, -30.0, &[]))];
         assert_eq!(find(&t, &[90_000], &[], 60_000, ASK), [], "a marker past the end is ignored");
         assert!(find(&[], &[], &[], 0, ASK).is_empty());
@@ -493,7 +521,7 @@ mod tests {
     #[test]
     fn pauses_never_make_a_moment_longer_than_asked() {
         let mut l = levels(10, -30.0, &[(300, 5, 15.0)]);
-        let ask = Ask { length_ms: 180_000, most: 1 };
+        let ask = Ask { length_ms: 180_000, most: 1, lead_ms: LEAD_IN_MS };
         let m = find(&[game(l.clone())], &[], &[], 600_000, ask)[0].clone();
         // Quiet points 2 s outside both edges pull them apart.
         l[(m.start_ms / STEP_MS - 4) as usize] = -80.0;
@@ -586,7 +614,7 @@ mod tests {
         // The weakest fight that counts (just past PICK_DB) still beats the liveliest talk.
         let voice = talk(20, -30.0, 2.0, &[(600, 30, 6.0, 8.0, true)]);
         let t = [game(levels(20, -30.0, &[(300, 4, 9.5)])), Track { source: Source::Voice, levels: voice }];
-        let got = find(&t, &[], &[], 20 * 60_000, Ask { length_ms: 30_000, most: 1 });
+        let got = find(&t, &[], &[], 20 * 60_000, Ask { length_ms: 30_000, most: 1, lead_ms: LEAD_IN_MS });
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].reasons, [Reason::LoudGame], "{got:?}");
         let both = find(&t, &[], &[], 20 * 60_000, ASK);
@@ -606,7 +634,16 @@ mod tests {
         let a = talk(20, -24.0, 2.0, &[(600, 30, 3.0, 5.0, true), (900, 30, 0.0, 6.0, false)]);
         let got = find(&[Track { source: Source::Mix, levels: a }], &[], &[], 20 * 60_000, ASK);
         assert_eq!(got.iter().map(|m| m.score).collect::<Vec<_>>(), [29, 22]);
-        assert!(find(&[game(burst.clone())], &[100_000], &[], 600_000, Ask { length_ms: 30_000, most: 0 }).is_empty());
+        assert!(
+            find(
+                &[game(burst.clone())],
+                &[100_000],
+                &[],
+                600_000,
+                Ask { length_ms: 30_000, most: 0, lead_ms: LEAD_IN_MS }
+            )
+            .is_empty()
+        );
     }
 
     #[test]

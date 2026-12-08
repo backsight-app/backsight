@@ -28,6 +28,8 @@ const MADE: &str = "MADE ";
 const FAILED: &str = "FAILED ";
 /// A plain sentence for the user about how the short was made, before `MADE`.
 const NOTE: &str = "NOTE ";
+/// What the knowledge bank changed in the short ([`backsight_knowledge::Used`] JSON), before `MADE`.
+const USED: &str = "USED ";
 /// Told when the graphics card's encoder failed and x264 made the short.
 pub const X264_NOTE: &str = "Your graphics card couldn't make this short, so your processor made it instead. That's slower, but it looks the same.";
 /// The half-written file, printed before making starts, so whoever kills the job can delete it.
@@ -151,9 +153,13 @@ pub fn note_cancelled(source: &Path) {
 
 /// At start: the shorts still to make, and those given up on (running at [`MOST_TRIES`] ends of
 /// Backsight in a row; taken off the record). Half-written files are deleted and shorts of
-/// videos that are gone dropped.
+/// videos that are gone dropped, as are shorts made just before Backsight ended (their `.part`
+/// is gone and the short of that name is there).
 pub fn pickup() -> (Vec<Request>, Vec<Request>) {
     jobs(|j| {
+        let made =
+            |p: &Path| p.extension().is_some_and(|e| e == "part") && !p.exists() && p.with_extension("").is_file();
+        j.retain(|x| !x.part.as_deref().is_some_and(made));
         for part in j.iter_mut().filter_map(|x| x.part.take()) {
             if part.extension().is_some_and(|e| e == "part") && part.is_file() {
                 let _ = fs::remove_file(part);
@@ -205,12 +211,9 @@ fn reserved(name: &str) -> bool {
         })
 }
 
-/// Whether `path` is somewhere inside `folder` (case doesn't matter on Windows).
-fn inside(path: &Path, folder: &Path) -> bool {
-    let low = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
-    let folder = low(folder);
-    low(path).starts_with(&format!("{}\\", folder.trim_end_matches('\\')))
-}
+/// The game a video is of, to remember its webcam box, kind of video and facts by.
+pub use backsight_knowledge::game_of;
+use backsight_knowledge::inside;
 
 /// Where the short will be written (before ` (2)` de-duplication): `<safe title> (short).mp4` next to
 /// the source when the source is inside `clips_folder`, else `<clips_folder>\Shorts\`.
@@ -324,14 +327,26 @@ pub fn make(req: &Request, progress: &mut dyn FnMut(u8)) -> Result<short::Made, 
     println!("{PART}{}.part", dst.display());
     let encoder = short::h264_for(&settings.video.encoder);
     let mode = backsight_encode::Catalog::get().video_kind(req.kind.as_deref().unwrap_or_default()).framing;
-    let shape = Framing { shape: Aspect::from_setting(&req.shape), follow: req.follow, facecam: req.facecam, mode };
+    // What the knowledge bank (ADR 0022) changes, each said on a USED line.
+    let mut used = Vec::new();
+    let hud = if req.follow && mode.hud() { crate::knowledge::known_hud(&req.source) } else { None };
+    let (hud, hud_line) = hud.unzip();
+    let shape =
+        Framing { shape: Aspect::from_setting(&req.shape), follow: req.follow, facecam: req.facecam, mode, hud };
     let mut range = (req.start_ms, req.end_ms);
     let mut cues = Vec::new();
     if req.captions.unwrap_or_else(|| settings.shorts_captions()) {
-        match backsight_captions::model::dir()
-            .and_then(|models| spoken(&req.source, range, &settings.audio.captions_language, &models))
-        {
+        let brief = crate::knowledge::brief(&req.source);
+        match backsight_captions::model::dir().and_then(|models| {
+            spoken(&req.source, range, &settings.audio.captions_language, &models, &brief.name_list())
+        }) {
             Ok(said) => {
+                let (said, left_out) =
+                    crate::knowledge::without_voice_lines(said, |s| s.text.as_str(), &brief, "the captions");
+                // shortcut: also said when a clip's saved captions were reused (no listening), say it only
+                // when listening ran if that misleads.
+                used.extend(crate::knowledge::names_used(&brief));
+                used.extend(left_out);
                 range = snap(&cues::sentences(&said), range);
                 cues = short_cues(&said, range);
             }
@@ -345,6 +360,16 @@ pub fn make(req: &Request, progress: &mut dyn FnMut(u8)) -> Result<short::Made, 
             tracing::warn!("shorts: making {} failed: {e}", dst.display());
             COULDNT.to_owned()
         })?;
+    // Said only when the map fitted this video and was used.
+    used.extend(hud_line.filter(|_| made.knew_hud));
+    if let Some(hud) = made.hud {
+        crate::knowledge::learn_hud(&req.source, hud);
+    }
+    for u in &used {
+        if let Ok(j) = serde_json::to_string(u) {
+            println!("{USED}{j}");
+        }
+    }
     // Written also without one, so an older short deleted from this same path doesn't lend it its own.
     // shortcut: renaming the short in Explorer loses its description, keep it in the file's tags if
     // users rename shorts before posting.
@@ -374,30 +399,10 @@ pub fn frame(req: &mut Request, settings: &Settings) {
     // The sheet sends its switch (a save of the setting may still be under way); else the setting.
     req.captions = req.captions.or(Some(settings.shorts_captions()));
     req.title_on_screen = req.title_on_screen.or(Some(settings.shorts.title_on_screen));
-    let game = settings.general.video_dir().map(|d| game_of(&req.source, &d));
+    let game = settings.general.video_dir().map(|_| crate::knowledge::game(&req.source));
     req.facecam = game.as_deref().and_then(facecam_of);
     // The sheet sends its choice; a short made by itself (after a recording) takes the game's.
     req.kind = req.kind.take().or_else(|| game.as_deref().and_then(video_kind_of));
-}
-
-/// The game a video is of, to remember its webcam box by: the folder it is in inside the clips
-/// folder ("A folder per game"), else its name before Backsight's time stamp
-/// (`Valorant 2026-11-21 20.15.03`), else its whole name. Case doesn't matter.
-pub fn game_of(source: &Path, clips_folder: &Path) -> String {
-    let low = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
-    if let Some(parent) = source.parent()
-        && inside(source, clips_folder)
-        && low(parent) != low(clips_folder)
-        && let Some(name) = parent.file_name().map(|n| n.to_string_lossy())
-        && !name.eq_ignore_ascii_case("Shorts")
-    {
-        return name.into_owned();
-    }
-    let stem = source.file_stem().unwrap_or_default().to_string_lossy();
-    match crate::recovery::stamp_at(&stem) {
-        Some(at) => stem[..at].to_owned(),
-        None => stem.into_owned(),
-    }
 }
 
 /// One game's webcam box, in `%APPDATA%\Backsight\facecams.json`.
@@ -438,14 +443,15 @@ pub fn remember_facecam(game: &str, facecam: Option<Facecam>) -> Result<(), Stri
     Ok(())
 }
 
-/// One game's kind of video, in `%APPDATA%\Backsight\video-kinds.json`.
+/// One game's kind of video, in `%APPDATA%\Backsight\video-kinds.json`: where kinds were kept
+/// before the knowledge bank, which reads it once; still used when the bank can't be opened.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Kind {
     game: String,
     kind: String,
 }
 
-fn kinds_path() -> Option<PathBuf> {
+pub(crate) fn kinds_path() -> Option<PathBuf> {
     if cfg!(test) {
         return Some(std::env::temp_dir().join(format!("backsight-video-kinds-{}.json", std::process::id())));
     }
@@ -462,7 +468,10 @@ fn kinds<T>(change: impl FnOnce(&mut Vec<Kind>) -> T) -> T {
 /// knows: an older or newer Backsight's).
 pub fn video_kind_of(game: &str) -> Option<String> {
     let known = |k: &str| backsight_encode::Catalog::get().video_kinds.iter().any(|v| v.value == k);
-    kinds(|all| all.iter().find(|r| r.game.to_lowercase() == game.to_lowercase()).map(|r| r.kind.clone()))
+    crate::knowledge::video_kind(game)
+        .unwrap_or_else(|| {
+            kinds(|all| all.iter().find(|r| r.game.to_lowercase() == game.to_lowercase()).map(|r| r.kind.clone()))
+        })
         .filter(|k| known(k))
 }
 
@@ -470,6 +479,9 @@ pub fn video_kind_of(game: &str) -> Option<String> {
 pub fn remember_video_kind(game: &str, kind: &str) -> Result<(), String> {
     if !backsight_encode::Catalog::get().video_kinds.iter().any(|v| v.value == kind) {
         return Err(format!("Backsight doesn't know the kind of video \"{kind}\"."));
+    }
+    if crate::knowledge::choose_video_kind(game, kind) {
+        return Ok(());
     }
     kinds(|all| {
         all.retain(|r| r.game.to_lowercase() != game.to_lowercase());
@@ -490,7 +502,13 @@ fn room_for(len_ms: u64) -> u64 {
 /// user's edits to it are kept.
 // shortcut: a captions file holds display cues; their words rejoin into sentences by punctuation and
 // pauses, so a cue break with neither can still read as a sentence end for snapping.
-fn spoken(source: &Path, range: (u64, u64), language: &str, models: &Path) -> Result<Vec<Segment>, String> {
+fn spoken(
+    source: &Path,
+    range: (u64, u64),
+    language: &str,
+    models: &Path,
+    names: &[String],
+) -> Result<Vec<Segment>, String> {
     let window = around(range);
     // shortcut: a saved .srt doesn't say its language, so it is reused only when the language is
     // detected anyway ("auto"); record the .srt's language if a chosen language should reuse it too.
@@ -505,7 +523,7 @@ fn spoken(source: &Path, range: (u64, u64), language: &str, models: &Path) -> Re
         return Ok(srt_words(said, window));
     }
     let tracks = backsight_encode::media::probe(source)?.audio_tracks as usize;
-    backsight_captions::words(source, speech_track(tracks), window, models, language, true)
+    backsight_captions::words(source, speech_track(tracks), window, models, language, true, names)
 }
 
 /// `range` and up to [`SNAP_MS`] either side: what is listened to for a short's words. The request's
@@ -556,7 +574,7 @@ pub(crate) fn fuzz(text: &str, start_ms: u64, len_ms: u64) {
     if let Ok(all) = serde_json::from_str::<Vec<Remembered>>(text) {
         let _ = all.iter().map(|r| r.facecam.pixels(1920, 1080)).count();
     }
-    let _ = (part(text), note(text), progress(text), answer(text));
+    let _ = (part(text), note(text), used(text), progress(text), answer(text));
 
     // A range `make` accepts: 1 s to LONGEST_MS.
     let Some(end_ms) = start_ms.checked_add(1_000 + len_ms % (LONGEST_MS - 999)) else { return };
@@ -639,6 +657,7 @@ fn short_cues(said: &[Segment], (start, end): (u64, u64)) -> Vec<burn::Cue> {
 /// Returns the exit code.
 pub fn child_process() -> i32 {
     let _background = system::background_mode();
+    crate::highlights::backfill_knowledge();
     let line = match std::env::args().nth(2).map(|a| serde_json::from_str::<Request>(&a)) {
         Some(Ok(req)) => match make(&req, &mut |p| println!("{PROGRESS}{p}")) {
             Ok(made) => {
@@ -663,6 +682,11 @@ pub fn part(line: &str) -> Option<PathBuf> {
 /// The note for the user in one stdout line.
 pub fn note(line: &str) -> Option<String> {
     line.strip_prefix(NOTE).map(|n| n.trim_end().to_owned()).filter(|n| !n.is_empty())
+}
+
+/// What the knowledge bank changed, from one stdout line.
+pub fn used(line: &str) -> Option<backsight_knowledge::Used> {
+    serde_json::from_str(line.strip_prefix(USED)?.trim_end()).ok()
 }
 
 /// Progress percent from one stdout line.
@@ -702,13 +726,16 @@ mod tests {
             Segment { start_ms: 33_000, end_ms: 34_000, text: "starting 3 s after".into(), no_speech: 0.0 },
         ];
         std::fs::write(backsight_captions::captions_path(&clip), cues::srt(&cues::cues(&said))).unwrap();
-        let got = spoken(&clip, (15_000, 30_000), "auto", dir.path()).unwrap();
+        let got = spoken(&clip, (15_000, 30_000), "auto", dir.path(), &[]).unwrap();
         let words = got.iter().map(|s| s.text.as_str()).collect::<Vec<_>>();
         assert_eq!(words, ["in", "the", "pick", "just", "after"], "word by word, up to 3 s around");
         assert!(got[..3].windows(2).all(|w| w[0].end_ms == w[1].start_ms) && got[0].start_ms == 20_000);
-        assert!(spoken(&clip, (15_000, 30_000), "ja", dir.path()).is_err(), "a chosen language listens again");
+        assert!(spoken(&clip, (15_000, 30_000), "ja", dir.path(), &[]).is_err(), "a chosen language listens again");
         std::fs::write(backsight_captions::captions_path(&clip), "").unwrap();
-        assert!(spoken(&clip, (15_000, 30_000), "auto", dir.path()).is_err(), "an empty captions file means listening");
+        assert!(
+            spoken(&clip, (15_000, 30_000), "auto", dir.path(), &[]).is_err(),
+            "an empty captions file means listening"
+        );
     }
 
     #[test]
@@ -747,36 +774,33 @@ mod tests {
 
     #[test]
     fn a_games_kind_of_video_is_remembered_and_suggested() {
-        let _ = fs::remove_file(kinds_path().unwrap());
-        let _ = fs::remove_file(kinds_path().unwrap().with_extension("json.damaged"));
-        assert_eq!(video_kind_of("Valorant"), None, "never chosen");
-        remember_video_kind("Valorant", "fps").unwrap();
-        remember_video_kind("Just Chatting", "talking").unwrap();
-        assert_eq!(video_kind_of("VALORANT").as_deref(), Some("fps"), "case doesn't matter");
-        remember_video_kind("valorant", "action").unwrap();
-        assert_eq!(video_kind_of("Valorant").as_deref(), Some("action"), "the last choice");
-        assert_eq!(video_kind_of("Just Chatting").as_deref(), Some("talking"), "the other game keeps its own");
-        assert!(remember_video_kind("Valorant", "dance").is_err(), "not a kind Backsight knows");
+        // Kept in the knowledge bank (tests share one per run): names of their own.
+        assert_eq!(video_kind_of("Kinds Valorant"), None, "never chosen");
+        remember_video_kind("Kinds Valorant", "fps").unwrap();
+        remember_video_kind("Kinds Just Chatting", "talking").unwrap();
+        assert_eq!(video_kind_of("KINDS VALORANT").as_deref(), Some("fps"), "case doesn't matter");
+        remember_video_kind("kinds valorant", "action").unwrap();
+        assert_eq!(video_kind_of("Kinds Valorant").as_deref(), Some("action"), "the last choice");
+        remember_video_kind("Kinds Valorant", "fps").unwrap();
+        assert_eq!(video_kind_of("Kinds Valorant").as_deref(), Some("fps"), "chosen again");
+        assert_eq!(video_kind_of("Kinds Just Chatting").as_deref(), Some("talking"), "the other game keeps its own");
+        assert!(remember_video_kind("Kinds Valorant", "dance").is_err(), "not a kind Backsight knows");
         // The AI helper is told the kind saved under the same name the sheet uses, also for a video
         // whose name isn't a Backsight recording's.
         let settings = Settings::default();
         let told =
             |name: &str| crate::highlights::kind_told(Path::new(&format!(r"C:\elsewhere\{name}.mp4")), &settings);
-        assert_eq!(told("Valorant 2026-11-21 20.15.03"), "a third-person or action game");
-        remember_video_kind("Hunger Games In Real Life", "irl").unwrap();
-        assert_eq!(told("Hunger Games In Real Life"), "a real-life video: a challenge, vlog or IRL stream");
-        assert_eq!(told("Never chosen"), "", "nothing chosen: nothing said");
-        // A kind from another Backsight in the file is no suggestion; the file is still read.
-        let path = kinds_path().unwrap();
-        fs::write(&path, r#"[{"game":"Valorant","kind":"dance"},{"game":"Dota 2","kind":"strategy"}]"#).unwrap();
-        assert_eq!(video_kind_of("Valorant"), None);
-        assert_eq!(video_kind_of("Dota 2").as_deref(), Some("strategy"));
-        // A damaged file is set aside, never written over.
-        fs::write(&path, "{ not json").unwrap();
-        assert_eq!(video_kind_of("Dota 2"), None);
-        let aside = path.with_extension("json.damaged");
-        assert_eq!(fs::read_to_string(&aside).unwrap(), "{ not json");
-        let _ = (fs::remove_file(&path), fs::remove_file(&aside));
+        remember_video_kind("Kinds Valorant", "action").unwrap();
+        assert_eq!(told("Kinds Valorant 2026-11-21 20.15.03"), "a third-person or action game");
+        remember_video_kind("Kinds Hunger Games In Real Life", "irl").unwrap();
+        assert_eq!(told("Kinds Hunger Games In Real Life"), "a real-life video: a challenge, vlog or IRL stream");
+        assert_eq!(told("Kinds Never chosen"), "", "nothing chosen: nothing said");
+        // A kind from another Backsight in the bank is no suggestion.
+        let bank = crate::knowledge::bank().unwrap();
+        let subject = backsight_knowledge::game_subject("Kinds Dota 2");
+        let fact = backsight_knowledge::Fact { subject: &subject, kind: "video-kind", key: "dance", value: "{}" };
+        bank.add(None, fact, 0, backsight_knowledge::How::Fix, backsight_knowledge::now_ms()).unwrap();
+        assert_eq!(video_kind_of("Kinds Dota 2"), None);
     }
 
     #[test]
@@ -982,6 +1006,13 @@ mod tests {
             "a crash during b: tried again; the gone video dropped"
         );
         assert!(!part.exists(), "its half-written file is deleted");
+        // Made, then Backsight ended before taking it off the record: not made again.
+        let made = d.join("c (short).mp4");
+        fs::write(&made, b"done").unwrap();
+        note_part(&c, &d.join("c (short).mp4.part"));
+        let (resume, _) = pickup();
+        assert!(!resume.contains(&c), "{resume:?}");
+        note_asked(std::slice::from_ref(&c));
         note_started(&b, true); // and Backsight ends again while b is being made
         assert_eq!(pickup(), (vec![c.clone()], vec![b.clone()]), "twice in a row: given up");
         assert_eq!(pickup(), (vec![c.clone()], vec![]), "c waits until it's made");

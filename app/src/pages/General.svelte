@@ -14,7 +14,7 @@
   const g = $derived(app.settings.general);
 
   // Cancelling returns null and leaves the folder as it was. An empty folder means the default.
-  async function choose(key: "video_folder" | "screenshot_folder") {
+  async function choose(key: "video_folder" | "screenshot_folder" | "learn_folder") {
     const dir = await open({ directory: true, defaultPath: g[key] || undefined });
     if (typeof dir === "string") g[key] = dir;
   }
@@ -82,6 +82,12 @@
         <input value={g.screenshot_folder} placeholder="Pictures\Backsight" aria-label="Screenshots folder" onchange={(e) => (g.screenshot_folder = e.currentTarget.value.trim())} />
       </label>
       {#if isTauri()}<button type="button" class="btn" aria-label="Choose screenshots folder" onclick={() => choose("screenshot_folder")}>Choose…</button>{/if}
+    </Row>
+    <Row term="learn-folder">
+      <label class="text-input">
+        <input value={g.learn_folder} placeholder="Videos\Backsight Learning" aria-label="Learning videos folder" onchange={(e) => (g.learn_folder = e.currentTarget.value.trim())} />
+      </label>
+      {#if isTauri()}<button type="button" class="btn" aria-label="Choose learning videos folder" onclick={() => choose("learn_folder")}>Choose…</button>{/if}
     </Row>
     <Row term="name-after-game">
       <Toggle label="Name files after the game" checked={g.name_after_game} onchange={(v) => (g.name_after_game = v)} />

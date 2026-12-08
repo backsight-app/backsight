@@ -215,6 +215,10 @@ fn undo(env: &mut impl Env, path: &Path) -> Result<(), String> {
         return Err("Backsight didn't set these, so it leaves them as they are.".into());
     };
     for (name, wrote) in &record.wrote {
+        // Only the names Backsight sets: the record file is not to be trusted with any other.
+        if !VALUES.iter().any(|(n, _)| n == name) {
+            continue;
+        }
         let now = env.get(name).map_err(|_| FAILED.to_owned())?;
         if now.as_deref() != Some(wrote.as_str()) {
             continue;

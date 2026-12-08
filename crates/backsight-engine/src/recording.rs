@@ -123,6 +123,21 @@ struct Pool {
     bytes: usize,
 }
 
+/// The pooled buffer that fits `len` best (the smallest big enough, else the largest), so a big
+/// keyframe buffer isn't spent on a small audio packet and counted as megabytes against
+/// `MAX_QUEUED`. The pool is small, so a scan costs little and allocates nothing.
+fn take(pool: &Mutex<Pool>, len: usize) -> Option<Vec<u8>> {
+    let mut p = lock(pool);
+    let fits = |b: &Vec<u8>| b.capacity() >= len;
+    let i = (0..p.bufs.len())
+        .filter(|&i| fits(&p.bufs[i]))
+        .min_by_key(|&i| p.bufs[i].capacity())
+        .or_else(|| (0..p.bufs.len()).max_by_key(|&i| p.bufs[i].capacity()))?;
+    let buf = p.bufs.swap_remove(i);
+    p.bytes -= buf.capacity();
+    Some(buf)
+}
+
 fn give(pool: &Mutex<Pool>, buf: Vec<u8>) {
     let mut p = lock(pool);
     if p.bytes + buf.capacity() <= POOL_BYTES && p.bufs.len() < p.bufs.capacity() {
@@ -521,15 +536,7 @@ impl Feed {
         let (data, counted) = match src {
             Src::Share(b) => (Data::Shared(b.clone()), 0),
             Src::Copy(bytes) => {
-                let mut buf = {
-                    let mut p = lock(&self.pool);
-                    let buf = p.bufs.pop();
-                    if let Some(b) = &buf {
-                        p.bytes -= b.capacity();
-                    }
-                    buf
-                }
-                .unwrap_or_else(|| {
+                let mut buf = take(&self.pool, bytes.len()).unwrap_or_else(|| {
                     self.made += 1;
                     Vec::with_capacity(bytes.len().max(MIN_BUFFER))
                 });
@@ -1319,6 +1326,19 @@ mod tests {
         let p = lock(&pool);
         assert_eq!(p.bufs.len(), 2, "no more buffers than it has room for");
         assert_eq!(p.bytes, p.bufs.iter().map(Vec::capacity).sum::<usize>());
+    }
+
+    #[test]
+    fn a_small_packet_gets_a_small_buffer_not_the_big_keyframe_one() {
+        let pool = Mutex::new(Pool { bufs: Vec::with_capacity(4), bytes: 0 });
+        for cap in [1 << 20, 4096, 64 << 10] {
+            give(&pool, Vec::with_capacity(cap));
+        }
+        assert_eq!(take(&pool, 200).unwrap().capacity(), 4096, "the smallest that fits");
+        assert_eq!(take(&pool, 2 << 20).unwrap().capacity(), 1 << 20, "none fits: the largest");
+        assert_eq!(lock(&pool).bytes, 64 << 10, "the pool counts what it gave out");
+        assert_eq!(take(&pool, 1).unwrap().capacity(), 64 << 10);
+        assert!(take(&pool, 1).is_none());
     }
 
     #[test]

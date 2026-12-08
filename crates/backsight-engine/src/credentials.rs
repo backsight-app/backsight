@@ -28,7 +28,8 @@ fn not_found(e: &windows::core::Error) -> bool {
 /// Keeps `key` for `service`, replacing one kept before.
 pub fn set(service: &str, key: &str) -> Result<(), String> {
     let key = key.trim();
-    if !backsight_ai::key_looks_right(key) || key.len() > MOST_BYTES {
+    // A bound key is kept as "<address>\n<key>": each line on its own goes in a header.
+    if !key.split('\n').all(backsight_ai::key_looks_right) || key.len() > MOST_BYTES {
         return Err("That key doesn't look right. Copy it again from the service's site.".into());
     }
     let mut target: Vec<u16> = format!("{}{service}", prefix()).encode_utf16().chain([0]).collect();
@@ -78,8 +79,8 @@ pub fn get(service: &str) -> Option<String> {
         key
     };
     // One changed outside Backsight (cmdkey, Credential Manager) that no header can carry counts
-    // as none, so asking never fails on it.
-    key.filter(|k| backsight_ai::key_looks_right(k))
+    // as none, so asking never fails on it. A key is kept as "<address>\n<key>" (bound to it).
+    key.filter(|k| k.split('\n').all(backsight_ai::key_looks_right))
 }
 
 /// Removes the key for `service`; nothing kept is fine.
@@ -155,6 +156,14 @@ mod tests {
         forget("openai").unwrap();
         forget("openai").unwrap();
         assert_eq!((get("openai"), get("groq").as_deref()), (None, Some("gsk-two")));
+        set("openai", "https://api.openai.com:443\nsk-bound").unwrap();
+        assert_eq!(
+            get("openai").as_deref(),
+            Some("https://api.openai.com:443\nsk-bound"),
+            "a key bound to its address"
+        );
+        assert!(set("openai", "a\n\nb").is_err(), "no empty line");
+        forget("openai").unwrap();
         set("gemini", "g").unwrap();
         assert_eq!(forget_all(), Ok(2));
         assert_eq!((get("groq"), get("gemini")), (None, None));

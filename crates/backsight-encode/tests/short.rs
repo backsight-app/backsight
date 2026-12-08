@@ -709,7 +709,7 @@ fn the_crop_follows_an_off_centre_fight() {
     // Far right of the centred crop (442..838): a block drifting from x 1000 to 1100.
     let src = make_scene_clip(&d.join("fight.mp4"), 3, |i| 1000 + i * 100 / 90, false);
     let x264 = Catalog::get().video_encoder("x264").unwrap();
-    let follow = Framing { shape: Aspect::TALL, follow: true, facecam: None, mode: Mode::Action };
+    let follow = Framing { shape: Aspect::TALL, follow: true, facecam: None, mode: Mode::Action, hud: None };
     let mut seen = Vec::new();
     let followed =
         make_short(&src, &d.join("followed (short).mp4"), x264, (0, 3_000), follow, None, &mut |p| seen.push(p))
@@ -732,7 +732,7 @@ fn a_shooter_stays_near_the_crosshair_and_faces_fall_back_to_the_action() {
     // The same off-centre fight: a shooter's crop only leans a little, so the block stays out.
     let src = make_scene_clip(&d.join("fight.mp4"), 3, |i| 1000 + i * 100 / 90, false);
     let x264 = Catalog::get().video_encoder("x264").unwrap();
-    let framing = |mode, follow| Framing { shape: Aspect::TALL, follow, facecam: None, mode };
+    let framing = |mode, follow| Framing { shape: Aspect::TALL, follow, facecam: None, mode, hud: None };
     let make = |name: &str, f| make_short(&src, &d.join(name), x264, (0, 3_000), f, None, &mut |_| {}).unwrap();
     let shooter = make("fps (short).mp4", framing(Mode::Crosshair, true));
     let action = make("action (short).mp4", framing(Mode::Action, true));
@@ -763,7 +763,7 @@ fn a_webcam_box_puts_the_webcam_on_top_of_a_tall_short() {
     let src = make_scene_clip(&d.join("cam.mp4"), 2, |i| 100 + i, true);
     let x264 = Catalog::get().video_encoder("x264").unwrap();
     let facecam = Some(Facecam { x: 0.75, y: 0.0, w: 0.25, h: 0.25 });
-    let tall = Framing { shape: Aspect::TALL, follow: true, facecam, mode: Mode::Action };
+    let tall = Framing { shape: Aspect::TALL, follow: true, facecam, mode: Mode::Action, hud: None };
     let made = make_short(&src, &d.join("cam (short).mp4"), x264, (0, 2_000), tall, None, &mut |_| {}).unwrap();
     assert_site_ready(&made, 1920, 2.0);
     let (y, w) = gray_frame(&made, "1.0");
@@ -776,7 +776,7 @@ fn a_webcam_box_puts_the_webcam_on_top_of_a_tall_short() {
     assert!(y[612 * w..].iter().any(|&v| v > 200), "the block is in the game below");
     assert!(mean(612..1920) < 60.0, "the game part is the dark game, not the webcam: {}", mean(612..1920));
     // Square: one crop that follows the block; the webcam doesn't count as action.
-    let square = Framing { shape: Aspect::from_setting("1:1"), follow: true, facecam, mode: Mode::Action };
+    let square = Framing { shape: Aspect::from_setting("1:1"), follow: true, facecam, mode: Mode::Action, hud: None };
     let made = make_short(&src, &d.join("square (short).mp4"), x264, (0, 2_000), square, None, &mut |_| {}).unwrap();
     assert_site_ready(&made, 1080, 2.0);
     assert!(gray_frame(&made, "1.0").0.into_iter().max().unwrap() > 200, "the block is shown");
@@ -830,7 +830,7 @@ fn following_the_action_costs_little() {
     // Centred, following, and following with a box in the top-right corner (stacked).
     let corner = Some(Facecam { x: 0.75, y: 0.0, w: 0.25, h: 0.25 });
     for (name, follow, facecam) in [("centred", false, None), ("follow", true, None), ("stacked", true, corner)] {
-        let framing = Framing { shape: Aspect::TALL, follow, facecam, mode: Mode::Action };
+        let framing = Framing { shape: Aspect::TALL, follow, facecam, mode: Mode::Action, hud: None };
         let started = std::time::Instant::now();
         let dst = d.join(format!("{name} (short).mp4"));
         let made = make_short(Path::new(&src), &dst, enc, (0, 60_000), framing, None, &mut |_| {}).unwrap();
@@ -866,4 +866,26 @@ fn captions_are_burned_into_a_short() {
     assert!(brightest_low(&with) > 180, "white words near the bottom");
     assert!(words.burned());
     let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_shot_changes_of_a_video_are_found() {
+    let d = dir("shots");
+    let src = d.join("shots.mp4");
+    // Three shots of 1.5 s each: dark, a test pattern, light.
+    let graph = "color=c=0x202020:s=320x180:r=30:d=1.5[a];testsrc2=s=320x180:r=30:d=1.5[b];\
+                 color=c=0xE0E0E0:s=320x180:r=30:d=1.5[c];[a][b][c]concat=n=3:v=1:a=0,format=yuv420p";
+    let out = Command::new(tool("ffmpeg.exe"))
+        .args(["-v", "error", "-filter_complex", graph, "-c:v", "libx264"])
+        .arg(&src)
+        .output()
+        .expect("run ffmpeg");
+    assert!(out.status.success(), "ffmpeg failed: {}", String::from_utf8_lossy(&out.stderr));
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let cuts = short::shot_changes(&src, &stop).unwrap();
+    assert_eq!(cuts.len(), 2, "{cuts:?}");
+    assert!(cuts[0].abs_diff(1_500_000) <= 200_000 && cuts[1].abs_diff(3_000_000) <= 200_000, "{cuts:?}");
+    // One moving picture, no cuts.
+    let one = make_clip(&d.join("one.mp4"), (320, 180), 30, 3);
+    assert!(short::shot_changes(&one, &stop).unwrap().is_empty());
 }

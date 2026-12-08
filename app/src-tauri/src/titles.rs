@@ -51,6 +51,7 @@ pub async fn first_words(app: AppHandle, path: String, ranges: Vec<(u64, u64)>) 
             return Ok(vec![None; ranges.len()]);
         }
         let video = PathBuf::from(&path);
+        backsight_engine::library::picked_file(&video)?;
         let language =
             backsight_config::Settings::load().map(|s| s.audio.captions_language).unwrap_or_else(|_| "auto".into());
         let id = NEXT.fetch_add(1, Relaxed);

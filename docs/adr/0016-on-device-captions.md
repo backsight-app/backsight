@@ -45,7 +45,7 @@ Windows' own speech tools don't fit: dictation is an online service that only li
 ## Consequences
 
 - Building needs CMake (part of Visual Studio's C++ tools; `scripts/build.ps1` finds it). The first build of whisper.cpp adds a few minutes. The app grows by about 1.5 MB.
-- Measured on a test laptop (Core i5-12500H) with other programs keeping its CPU about 75% busy: 71 s of mostly talking took 48 s in the background process, a minute with a few words 28 s; with one of the two threads at normal priority, 22–33 s and 12 s. Background mode roughly doubles the time on a busy PC; that is the price of leaving the game alone. Peak memory of the captions process about 300 MB. Details in `docs/reference/platform-notes.md`.
+- Measured on a mid-range test laptop with other programs keeping its CPU about 75% busy: 71 s of mostly talking took 48 s in the background process, a minute with a few words 28 s; with one of the two threads at normal priority, 22–33 s and 12 s. Background mode roughly doubles the time on a busy PC; that is the price of leaving the game alone. Peak memory of the captions process about 300 MB. Details in `docs/reference/platform-notes.md`.
 - Whisper is good at clear speech and weaker at slang, names and speech over loud game sound. Captions are a help, not a transcript.
 - The model release must stay published, and must never be the repository's "latest" release (publish it as a pre-release), or installed copies could no longer find their updates. Changing a model means a new release name and new hashes in `model.rs`.
 - Old CPUs without AVX2 get a plain message and no captions, never a crash.

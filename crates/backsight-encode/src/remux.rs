@@ -285,6 +285,129 @@ pub fn copy(
     Ok(copied)
 }
 
+/// Joins the picture of one file and the sound of another (a downloaded video's two streams) into
+/// the MP4 `output`, a file the caller owns (it is overwritten): the first video and the first
+/// audio stream found across `inputs`, in order, copied without re-encoding and written in time
+/// order, so neither input is held in memory. Errors as [`copy`]; `cancel` stops it with
+/// [`CANCELLED`], leaving `output` unfinished.
+pub fn join(inputs: &[&Path], output: &Path, cancel: Option<&AtomicBool>) -> Result<Copied> {
+    let mut srcs = inputs.iter().map(|p| crate::media::open_input(p)).collect::<Result<Vec<_>>>()?;
+    let cout = CString::new(output.to_str().ok_or("path is not valid Unicode")?).map_err(|e| e.to_string())?;
+    let mut out = AVFormatContextOutput::builder()
+        .format_name(c"mp4")
+        .filename(&cout)
+        .build()
+        .map_err(|e| format!("{CANT_WRITE}can't create {}: {e}", output.display()))?;
+    let joined = (|| {
+        // `map[f][i]` is the output stream of stream `i` of input `f`, if it is kept.
+        let mut map: Vec<Vec<Option<usize>>> = Vec::new();
+        let mut skipped = Vec::new();
+        let (mut video, mut audio) = (false, false);
+        let mut kept = 0;
+        for (f, src) in srcs.iter().enumerate() {
+            let mut row = Vec::new();
+            for (i, s) in src.streams().iter().enumerate() {
+                let par = s.codecpar();
+                let want = match par.codec_type {
+                    ffi::AVMEDIA_TYPE_VIDEO if !video => &mut video,
+                    ffi::AVMEDIA_TYPE_AUDIO if !audio => &mut audio,
+                    _ => {
+                        row.push(None);
+                        continue;
+                    }
+                };
+                // SAFETY: the format is valid for the call; avcodec_get_name returns a static NUL-terminated string for any id.
+                let (name, fits) = unsafe {
+                    let name = CStr::from_ptr(ffi::avcodec_get_name(par.codec_id)).to_string_lossy().into_owned();
+                    (
+                        name,
+                        ffi::avformat_query_codec(
+                            out.oformat().as_ptr(),
+                            par.codec_id,
+                            ffi::FF_COMPLIANCE_NORMAL as i32,
+                        ),
+                    )
+                };
+                if fits != 1 {
+                    skipped.push(format!("input {f} stream {i} ({name}) can't be stored in mp4"));
+                    row.push(None);
+                    continue;
+                }
+                *want = true;
+                let mut copy = AVCodecParameters::new();
+                copy.copy(&par);
+                // SAFETY: `copy` is our own copy; codec_tag is a plain integer field (0: the muxer's own tag).
+                unsafe { (*copy.as_mut_ptr()).codec_tag = 0 };
+                let mut o = out.new_stream();
+                o.set_codecpar(copy);
+                o.set_time_base(s.time_base);
+                row.push(Some(kept));
+                kept += 1;
+            }
+            map.push(row);
+        }
+        if !video {
+            return Err("the download has no picture an MP4 can hold".to_string());
+        }
+        let options = BTreeMap::from([("movflags".to_string(), "+faststart".to_string())]);
+        let mut dict = dictionary(&options)?;
+        out.write_header(&mut dict).map_err(|e| write_error(&out, format!("can't start the mp4 file: {e}")))?;
+        let out_tb: Vec<_> = out.streams().iter().map(|s| s.time_base).collect();
+        let in_tb: Vec<Vec<_>> = srcs.iter().map(|s| s.streams().iter().map(|s| s.time_base).collect()).collect();
+
+        // The next kept packet of each input; the earliest is written first.
+        let mut next: Vec<Option<rsmpeg::avcodec::AVPacket>> = Vec::new();
+        let read =
+            |src: &mut rsmpeg::avformat::AVFormatContextInput, f: usize| -> Result<Option<rsmpeg::avcodec::AVPacket>> {
+                loop {
+                    match src.read_packet() {
+                        Ok(Some(p)) if map[f].get(p.stream_index as usize).copied().flatten().is_some() => {
+                            return Ok(Some(p));
+                        }
+                        Ok(Some(_)) => {}
+                        Ok(None) => return Ok(None),
+                        Err(e) => return Err(format!("reading {} failed: {e}", inputs[f].display())),
+                    }
+                }
+            };
+        for (f, src) in srcs.iter_mut().enumerate() {
+            next.push(read(src, f)?);
+        }
+        let mut packets = 0;
+        let at = |f: usize, p: &rsmpeg::avcodec::AVPacket| {
+            let ts = if p.dts != ffi::AV_NOPTS_VALUE { p.dts } else { p.pts };
+            // SAFETY: plain arithmetic on valid rationals.
+            unsafe { ffi::av_rescale_q(ts, in_tb[f][p.stream_index as usize], ffi::AV_TIME_BASE_Q) }
+        };
+        loop {
+            if cancel.is_some_and(|c| c.load(Relaxed)) {
+                return Err(CANCELLED.into());
+            }
+            let Some(f) =
+                (0..next.len()).filter(|&f| next[f].is_some()).min_by_key(|&f| at(f, next[f].as_ref().unwrap()))
+            else {
+                break;
+            };
+            let mut pkt = next[f].take().expect("chosen because it is there");
+            let i = pkt.stream_index as usize;
+            let o = map[f][i].expect("only kept packets are read");
+            pkt.rescale_ts(in_tb[f][i], out_tb[o]);
+            pkt.set_stream_index(o as i32);
+            pkt.set_pos(-1);
+            out.interleaved_write_frame(&mut pkt)
+                .map_err(|e| write_error(&out, format!("writing the mp4 file failed: {e}")))?;
+            packets += 1;
+            next[f] = read(&mut srcs[f], f)?;
+        }
+        out.write_trailer().map_err(|e| write_error(&out, format!("finishing the mp4 file failed: {e}")))?;
+        Ok(Copied { skipped, packets, cut_off: None, refused: 0 })
+    })();
+    let closed = close_output(out);
+    let joined = joined?;
+    closed.map_err(|e| format!("{CANT_WRITE}{e}"))?;
+    Ok(joined)
+}
+
 /// The output's file reported an I/O error (FFmpeg keeps the first one in `pb->error`).
 fn io_failed(out: &AVFormatContextOutput) -> bool {
     // SAFETY: `out` is a valid output context; `pb` is null or its open AVIOContext.

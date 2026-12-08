@@ -7,10 +7,12 @@ export type Moment = { start_ms: number; end_ms: number; score: number; reasons:
 /** A pick from the optional AI helper (ADR 0020), checked by the engine. */
 export type HelperPick = { start_ms: number; end_ms: number; score: number; title: string; description: string; why: string };
 /** What the helper did: `words` it gets (or got), whether it was `asked`, and a plain `note` when its picks aren't there. */
-export type Helped = { provider: string; name: string; words: number; asked: boolean; picks: HelperPick[]; note: string | null };
-export type Found = { source: string; duration_ms: number; length_ms: number; moments: Moment[]; helper?: Helped | null };
+export type Helped = { provider: string; name: string; words: number; asked: boolean; picks: HelperPick[]; note: string | null; used?: Used[] };
+/** One thing the knowledge bank changed, in plain words, and the facts behind it for "This was wrong". */
+export type Used = { text: string; facts: number[] };
+export type Found = { source: string; duration_ms: number; length_ms: number; moments: Moment[]; helper?: Helped | null; used?: Used[] };
 /** A search's steps, in the order they run (`highlights::Stage`). */
-export type Stage = "sound" | "listen" | "load" | "ask" | "check";
+export type Stage = "sound" | "listen" | "load" | "ask" | "check" | "style";
 /** What a search is doing: its stages, the one running, a one-line status, and `slow` once nothing moved for a minute. */
 export type Live = { stages: Stage[]; stage: Stage; line: string; slow: boolean };
 /** Each stage in plain words. */
@@ -20,6 +22,7 @@ export const stageText: Record<Stage, string> = {
   load: "Loading the AI model",
   ask: "Asking the AI helper",
   check: "Checking and saving picks",
+  style: "Measuring the style",
 };
 export type Status =
   | { state: "waiting" }
@@ -161,7 +164,7 @@ export type Request = {
   kind?: string | null;
 };
 /** `note`: something to know about how it was made, in plain words. */
-export type ShortItem = { request: Request; note?: string | null } & (
+export type ShortItem = { request: Request; note?: string | null; used?: Used[] } & (
   | { state: "waiting" }
   | { state: "making"; percent: number }
   | { state: "made"; path: string }
@@ -173,6 +176,8 @@ export type ShortItem = { request: Request; note?: string | null } & (
 export type Row = {
   start_ms: number; end_ms: number; title: string; keep: boolean; reasons: string[]; why?: string; description?: string;
   auto?: boolean; stand_in?: boolean;
+  /** The user typed in the title (counted as a fix). */
+  edited?: boolean;
 };
 /** `from`: the moments the rows were made from ("manual" for Make a short), so a new search starts afresh.
  * A made short's own entry (`from` is `MADE`) holds only its `description`. */
@@ -257,6 +262,11 @@ export async function saveSheet(path: string, sheet: Sheet) {
 export async function sheetFor(path: string): Promise<Sheet | null> {
   if (isTauri()) return invoke<Sheet | null>("sheet_for", { path });
   return structuredClone(mockSheets.get(path) ?? null);
+}
+
+/** "This was wrong" on a line saying what the knowledge bank changed: those facts stop steering at once. */
+export async function knowledgeWrong(facts: number[]) {
+  if (isTauri()) return invoke("knowledge_wrong", { facts });
 }
 
 export async function openShort(path: string) {

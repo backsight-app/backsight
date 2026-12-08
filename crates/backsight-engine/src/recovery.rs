@@ -206,6 +206,22 @@ fn published_conversion(mkv: &Path, mark: &Path) -> Option<PathBuf> {
     (ours && remux::same_length(mkv, &mp4).is_ok()).then_some(mp4)
 }
 
+/// Renames the recovered original `path` to `<stem>.<ext>….recovered.part`, so it isn't recovered
+/// again; where it ends up. Retried for 2 s: antivirus may still hold the file.
+fn keep_original(path: &Path, folder: &Path, stem: &str, ext: &str) -> PathBuf {
+    let kept = with_suffix(&folder.join(format!("{stem}.{ext}")), RECOVERED_PART);
+    let mut last = None;
+    for _ in 0..20 {
+        match backsight_encode::fsutil::rename_no_replace(path, &kept) {
+            Ok(()) => return kept,
+            Err(e) => last = Some(e),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    tracing::warn!("recovered {} but kept its name: {last:?}", path.display());
+    path.to_path_buf()
+}
+
 /// An attempt cut off by quitting left its `.part`, named in `mark`: only that file goes.
 fn remove_cut_off_conversion(mkv: &Path, mark: &Path) {
     if let Ok(old) = fs::read_to_string(mark) {
@@ -256,6 +272,15 @@ pub fn recover(path: &Path, cancel: Option<&AtomicBool>) -> Result<Recovered, St
         let ours = old.parent() == Some(folder) && old.to_str().is_some_and(|s| s.ends_with(&format!(".{ext}.part")));
         if ours && old.is_file() && !in_use(&old) && fs::remove_file(&old).is_ok() {
             tracing::info!("removed {}, left by a recovery that was cut off", old.display());
+        }
+        // Cut off after publishing its copy, before renaming the original: copying again would
+        // make a second multi-GB file.
+        let published = old.with_extension("");
+        if ours && !old.exists() && published.is_file() {
+            let original = keep_original(path, folder, &stem, &ext);
+            let _ = fs::remove_file(&mark);
+            tracing::info!("{} was already recovered as {}", original.display(), published.display());
+            return Ok(Recovered { path: published, original, original_bytes });
         }
     }
     // Reserve `<target>.part` without replacing anything, then copy into it.
@@ -325,14 +350,9 @@ pub fn recover(path: &Path, cancel: Option<&AtomicBool>) -> Result<Recovered, St
         let _ = fs::remove_file(&part);
         return Err(user_error(&cant_write, &"no free name"));
     }
-    let kept = with_suffix(&folder.join(format!("{stem}.{ext}")), RECOVERED_PART);
-    let original = match backsight_encode::fsutil::rename_no_replace(path, &kept) {
-        Ok(()) => kept,
-        Err(e) => {
-            tracing::warn!("recovered {} but kept its name: {e}", path.display());
-            path.to_path_buf()
-        }
-    };
+    // Published under another name (a clip took the first): the mark names that one now.
+    let _ = fs::write(&_unmark.0, with_suffix(&target, ".part").to_string_lossy().as_bytes());
+    let original = keep_original(path, folder, &stem, &ext);
     // A crash while adding markers leaves our own unfinished copy too; it holds nothing the
     // recovered file lacks and would push later saves to `(2)`.
     let chapters = with_suffix(&folder.join(format!("{stem}.{ext}")), ".chapters.part");
@@ -367,18 +387,7 @@ fn owned_with(path: &Path, suffix: &str) -> Option<(String, String)> {
 }
 
 /// Where the ` YYYY-MM-DD HH.MM.SS` time stamp starts in a stem Backsight wrote, after a name.
-pub(crate) fn stamp_at(stem: &str) -> Option<usize> {
-    // A taken name gets " (2)", " (3)" …
-    let base = match stem.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
-        Some((base, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => base,
-        _ => stem,
-    };
-    const PATTERN: &[u8] = b" 0000-00-00 00.00.00";
-    let at = base.len().checked_sub(PATTERN.len()).filter(|&at| at > 0)?;
-    let fits =
-        base.as_bytes()[at..].iter().zip(PATTERN).all(|(&c, &p)| if p == b'0' { c.is_ascii_digit() } else { c == p });
-    fits.then_some(at)
-}
+pub(crate) use backsight_knowledge::game::stamp_at;
 
 /// Every name check on one file name, for `fuzz/`.
 #[cfg(fuzzing)]
@@ -584,5 +593,22 @@ mod tests {
             .unwrap();
         assert!(recover(&part, None).is_err());
         assert_eq!(fs::read(&clip).unwrap(), b"x", "not a copy of ours");
+    }
+
+    #[test]
+    fn a_recovery_cut_off_after_publishing_its_copy_isnt_copied_again() {
+        let d = tempfile::tempdir().unwrap();
+        let part = d.path().join("Backsight 2026-11-10 14.03.07.mkv.recording.part");
+        fs::write(&part, b"the original").unwrap();
+        let published = d.path().join("Backsight 2026-11-10 14.03.07.mkv");
+        fs::write(&published, b"the recovered copy").unwrap();
+        let named = with_suffix(&published, ".part");
+        let mark = d.path().join(format!("Backsight 2026-11-10 14.03.07.mkv{RECOVERING_PART}"));
+        fs::write(&mark, named.to_str().unwrap()).unwrap();
+        let r = recover(&part, None).unwrap();
+        assert_eq!(r.path, published);
+        assert_eq!(fs::read(&r.original).unwrap(), b"the original", "kept, renamed");
+        assert!(!part.exists() && !mark.exists());
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 2, "no (2) copy");
     }
 }

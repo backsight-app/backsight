@@ -9,6 +9,7 @@ mod ai;
 mod captions;
 mod cli;
 mod highlights;
+mod learn;
 mod probe_child;
 mod report;
 mod respond;
@@ -638,9 +639,11 @@ fn kind_of(title: &str) -> (&'static str, Cue) {
         "Starting the recording" | "Still getting ready" | "Still finishing" | "Already recording" => {
             ("info", Cue::Marker)
         }
-        "Recording saved" | "Clip saved" | "Unfinished recording saved" | "Vertical clip saved" => {
-            ("saved", Cue::Saved)
-        }
+        "Recording saved"
+        | "Clip saved"
+        | "Unfinished recording saved"
+        | "Vertical clip saved"
+        | "Video downloaded" => ("saved", Cue::Saved),
         "Screenshot saved" | "Screenshot saved; copy failed" => ("screenshot", Cue::Screenshot),
         "Recording paused" => ("pause", Cue::Pause),
         "Marker added" => ("marker", Cue::Marker),
@@ -1883,19 +1886,33 @@ fn save_settings(app: AppHandle, mut settings: Settings) -> Result<(), String> {
     if engine.quitting.load(Relaxed) {
         return Err("Backsight is closing. Reopen it to save your settings.".into());
     }
-    for folder in [&settings.general.video_folder, &settings.general.screenshot_folder] {
-        // A relative folder would land somewhere else when Windows starts Backsight at sign-in.
-        // Untrimmed: Windows would read " D:\Clips" as a relative path.
-        if !folder.is_empty() && !std::path::Path::new(folder).is_absolute() {
-            return Err(format!("Pick a full folder path, like D:\\Clips, instead of \"{folder}\"."));
-        }
-    }
     // A broken or newer file is never overwritten (a missing one loads as the defaults).
     let old = Settings::load().map_err(|e| {
         format!(
             "Backsight didn't save, so your settings file is kept as it is. Fix or delete it, then try again. ({e})"
         )
     })?;
+    let (g, was) = (&settings.general, &old.general);
+    for (folder, before) in [
+        (&g.video_folder, &was.video_folder),
+        (&g.screenshot_folder, &was.screenshot_folder),
+        (&g.learn_folder, &was.learn_folder),
+    ] {
+        // A relative folder would land somewhere else when Windows starts Backsight at sign-in.
+        // Untrimmed: Windows would read " D:\Clips" as a relative path. Only a change is refused:
+        // one already in the file must not block every other save.
+        if folder != before && !folder.is_empty() && !std::path::Path::new(folder).is_absolute() {
+            return Err(format!("Pick a full folder path, like D:\\Clips, instead of \"{folder}\"."));
+        }
+        // Windows signs in to a network share (\\host\share) on its own; a mapped drive letter
+        // (Z:) is the user's own choice and works.
+        if folder != before
+            && !folder.is_empty()
+            && !backsight_engine::library::on_this_pc(std::path::Path::new(folder))
+        {
+            return Err(format!("Pick a folder on a drive letter, like D:\\Clips, instead of \"{folder}\"."));
+        }
+    }
     // The Run key first: if Windows refuses it, the rest is saved with the switch as it was, so the
     // next start doesn't quietly turn it back off and later saves still work.
     let mut autostart = old.general.start_with_windows != settings.general.start_with_windows;
@@ -1910,6 +1927,9 @@ fn save_settings(app: AppHandle, mut settings: Settings) -> Result<(), String> {
             let _ = backsight_engine::autostart::set(old.general.start_with_windows);
         }
         return Err(e.to_string());
+    }
+    if let Some(gone) = old.general.learn_dir().filter(|d| Some(d) != settings.general.learn_dir().as_ref()) {
+        learn::left_folder(&gone);
     }
     engine.hide_indicator.store(!settings.general.recording_indicator, Relaxed);
     allow_library_files(&app, &settings); // before returning: the Library reloads after a save
@@ -2397,11 +2417,6 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
-#[tauri::command(async)]
-fn crash_open_folder() {
-    open_folder(backsight_engine::crash::reports_dir());
-}
-
 /// Opens the folder with Backsight's logs, for sending them along with a problem.
 #[tauri::command(async)]
 fn open_logs_folder() {
@@ -2544,6 +2559,11 @@ fn shut_down(engine: &Engine) {
 }
 
 fn main() {
+    // Helpers (and Windows' DLL search) start in the app's own folder, never one a shortcut or
+    // another program picked, which may hold files Backsight didn't put there.
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(std::path::Path::to_path_buf)) {
+        let _ = std::env::set_current_dir(dir);
+    }
     std::sync::LazyLock::force(&report::STARTED);
     // Before any thread starts COM: see `hold_com`. A failure is tried again at the first image job.
     let _ = backsight_encode::screenshot::hold_com();
@@ -2601,6 +2621,20 @@ fn main() {
             shorts::facecam_for,
             shorts::set_facecam,
             shorts::set_video_kind,
+            shorts::knowledge_wrong,
+            learn::learn_list,
+            learn::learn_add_files,
+            learn::learn_choose,
+            learn::learn_forget,
+            learn::learn_learned,
+            learn::learn_delete_video,
+            learn::learn_add_link,
+            learn::learn_retry,
+            learn::learn_start_over,
+            learn::learn_stop,
+            learn::downloader_status,
+            learn::downloader_get,
+            learn::downloader_remove,
             shorts::video_still,
             titles::first_words,
             titles::stop_first_words,
@@ -2632,7 +2666,6 @@ fn main() {
             report::crash_dismiss,
             report::crash_report_text,
             report::crash_report_send,
-            crash_open_folder,
             open_logs_folder,
             about_open,
             pause_hotkeys,
@@ -2707,6 +2740,7 @@ fn main() {
             tray.build(app)?;
             captions::start(app.handle());
             highlights::start(app.handle());
+            learn::start(app.handle());
             shorts::start(app.handle());
             // Start with Windows passes --minimized: only the tray icon then. An update starts the
             // new copy with the old one's arguments; its window opens anyway, so the update shows.

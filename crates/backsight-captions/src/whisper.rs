@@ -120,6 +120,12 @@ pub fn transcribe(
     Ok(words)
 }
 
+/// whisper.cpp's question "stop now?": the stop flag `data` points to.
+unsafe extern "C" fn stop_asked(data: *mut std::ffi::c_void) -> bool {
+    // SAFETY: `data` is the `AtomicBool` `listen` set, alive while whisper.cpp runs.
+    unsafe { (*data.cast::<std::sync::atomic::AtomicBool>()).load(std::sync::atomic::Ordering::Relaxed) }
+}
+
 /// Whisper on `speech` (the clip's `spans` back to back), as segments in clip time: one word
 /// each, or up to a caption line. `(language, prompt, threads, each_word)` as for [`transcribe`].
 fn listen(
@@ -131,11 +137,23 @@ fn listen(
     watch: Option<&crate::Listening>,
 ) -> Result<Vec<Segment>, Error> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    // Kept to the end of this function, past `state.full`, which reads it.
+    let stop = watch.map(|w| w.stop.clone());
     if let Some(w) = watch {
         use std::sync::atomic::Ordering::Relaxed;
-        let (percent, stop) = (w.percent.clone(), w.stop.clone());
+        let percent = w.percent.clone();
         params.set_progress_callback_safe(move |p: i32| percent.store(p, Relaxed));
-        params.set_abort_callback_safe(move || stop.load(Relaxed));
+    }
+    if let Some(stop) = &stop {
+        // Not whisper-rs 0.16's `set_abort_callback_safe`: it calls the closure as the wrong type,
+        // so whisper.cpp got random "stop" answers (errors -6 and -9 part way, measured on a
+        // downloaded video). whisper.cpp reads the flag itself.
+        // SAFETY: `stop_asked` only reads the `AtomicBool` the pointer points to, inside the `Arc`
+        // held in `stop` until this function returns, after `state.full` (the only caller) ends.
+        unsafe {
+            params.set_abort_callback(Some(stop_asked));
+            params.set_abort_callback_user_data(std::sync::Arc::as_ptr(stop).cast_mut().cast());
+        }
     }
     params.set_n_threads(threads);
     params.set_language(Some(language));
@@ -262,7 +280,7 @@ mod tests {
     fn prompt_names_the_game_from_the_file_name() {
         let p = |s: &str| prompt(Path::new(s));
         assert_eq!(p(r"C:\Videos\Valorant 2026-11-08 14.03.07.mp4"), "A Backsight clip of Valorant.");
-        assert_eq!(p(r"C:\V\World of Warcraft 2026-11-08 14.03.07 (2).mkv"), "A Backsight clip of World of Warcraft.");
+        assert_eq!(p(r"C:\V\Rocket League 2026-01-02 09.15.40 (2).mkv"), "A Backsight clip of Rocket League.");
         assert_eq!(p(r"C:\V\Backsight 2026-11-08 14.03.07.mp4"), "A Backsight clip.", "no game known");
         assert_eq!(p(r"C:\V\my best play.mp4"), "A Backsight clip.", "renamed by the user");
         assert_eq!(p(r"C:\V\2026-11-08 14.03.07.mp4"), "A Backsight clip.", "no name before the time");

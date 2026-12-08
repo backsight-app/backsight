@@ -520,6 +520,7 @@ fn decode_mono(
     let mut swr = SwrContext::new(&mono, ffi::AV_SAMPLE_FMT_FLT, rate, &ctx.ch_layout, ctx.sample_fmt, ctx.sample_rate)
         .map_err(|e| format!("can't resample this sound track: {e}"))?;
     swr.init().map_err(|e| format!("can't resample this sound track: {e}"))?;
+    let shape = (ctx.ch_layout.nb_channels, ctx.sample_fmt as i32);
     let start_us = if input.start_time == NOPTS { 0 } else { input.start_time };
     let duration_us = input.duration;
     let from_us = start_us + from_ms as i64 * 1000;
@@ -561,7 +562,7 @@ fn decode_mono(
                             lead -= k;
                         }
                     }
-                    resample(swr, Some(&f), 1, out)?;
+                    resample(swr, Some(&f), shape, 1, out)?;
                     if !feed(out, &mut skip) {
                         return Ok(false);
                     }
@@ -585,7 +586,7 @@ fn decode_mono(
     }
     drop(drain);
     // The resampler's last few samples.
-    while resample(&mut swr, None, 1, &mut out)? > 0 {
+    while resample(&mut swr, None, shape, 1, &mut out)? > 0 {
         if !feed(&mut out, &mut skip) {
             break;
         }
@@ -608,13 +609,22 @@ fn lead_samples(lead_us: i64, duration_us: i64, rate: i32) -> usize {
 const MAX_LEAD_US: i64 = 600_000_000;
 
 /// Appends `frame` (or, with `None`, what the resampler still holds) to `out` as packed float
-/// samples of `channels` channels; returns the samples per channel added.
+/// samples of `channels` channels; returns the samples per channel added. `shape` is the channel
+/// count and sample format `swr` was set up for: a frame of another shape (a track that changes
+/// part way) is skipped, as its planes don't fit what `swr` reads.
 pub(crate) fn resample(
     swr: &mut SwrContext,
     frame: Option<&AVFrame>,
+    shape: (i32, i32),
     channels: usize,
     out: &mut Vec<f32>,
 ) -> Result<usize> {
+    if let Some(f) = frame
+        && (f.ch_layout.nb_channels, f.format) != shape
+    {
+        tracing::debug!("resampling: skipped a frame of {} channels, format {}", f.ch_layout.nb_channels, f.format);
+        return Ok(0);
+    }
     let n = frame.map_or(0, |f| f.nb_samples);
     let room = swr.get_out_samples(n).max(0) as usize;
     let len = out.len();
@@ -622,7 +632,8 @@ pub(crate) fn resample(
     let mut dst = out[len..].as_mut_ptr().cast::<u8>();
     let src = frame.map_or(std::ptr::null(), |f| f.extended_data as *const *const u8);
     // SAFETY: `dst` points at `room` free sample frames of `channels` packed f32 (one plane); `src`
-    // is the decoded frame's plane pointers for `n` samples, or null to flush.
+    // is the decoded frame's plane pointers for `n` samples in the shape `swr` reads (checked
+    // above), or null to flush.
     let got = unsafe { swr.convert(&mut dst, room as i32, src, n) }.map_err(|e| format!("resampling failed: {e}"))?;
     out.truncate(len + got as usize * channels);
     Ok(got as usize)

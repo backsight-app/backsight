@@ -153,8 +153,13 @@ pub fn child_main(args: &[String], mut out: impl io::Write) -> i32 {
     let outcome = match args {
         [clip, track, language] => {
             let job = Job { clip: clip.into(), track: track.parse().ok(), language: language.clone() };
+            // What the knowledge bank (ADR 0022) knows of the clip's game: names to spell, voice lines to leave out.
+            let clip = job.clip.to_string_lossy();
+            let video = clip.strip_suffix(".source.part").map_or(job.clip.clone(), PathBuf::from);
+            // Only for a clip that is there (the bank is never opened for nothing).
+            let known = if job.clip.is_file() { backsight_knowledge::for_captions(&video) } else { Default::default() };
             match model::dir() {
-                Ok(dir) => run(&job, &dir),
+                Ok(dir) => run(&job, &dir, &known),
                 Err(e) => Outcome::Failed(e),
             }
         }
@@ -164,8 +169,9 @@ pub fn child_main(args: &[String], mut out: impl io::Write) -> i32 {
     i32::from(matches!(outcome, Outcome::Failed(_)))
 }
 
-/// Captions `job` in this process with the models in `models`.
-pub fn run(job: &Job, models: &Path) -> Outcome {
+/// Captions `job` in this process with the models in `models`, spelling `known`'s names and
+/// leaving its voice lines out.
+pub fn run(job: &Job, models: &Path, known: &backsight_knowledge::brief::Brief) -> Outcome {
     let name = job.clip.file_name().unwrap_or_default().to_string_lossy().into_owned();
     // A vertical clip is captioned while still named "<clip>.source.part": show the final name.
     let name = name.strip_suffix(".source.part").map_or(name.clone(), str::to_owned);
@@ -188,13 +194,13 @@ pub fn run(job: &Job, models: &Path) -> Outcome {
         &model::whisper(models, false),
         &models.join(model::VAD.name),
         &job.language,
-        &whisper::prompt(&job.clip),
+        &backsight_knowledge::words::prompt(&whisper::prompt(&job.clip), &known.name_list()),
         threads_for(logical),
         false,
         None,
         background,
     );
-    let segments = match segments {
+    let segments = match segments.map(|s| without_voice_lines(s, &known.lines())) {
         Ok(s) => s,
         Err(whisper::Error::Model(e)) => {
             tracing::warn!("captions: {e}");
@@ -223,7 +229,10 @@ pub fn run(job: &Job, models: &Path) -> Outcome {
 /// The words said in `range` (ms) of audio track `track` of `video`, with the models in `models`,
 /// times from the file's start, spoken in `language` (the setting: a Whisper code or `auto`). For a
 /// short's captions; an error is logged detail, not for users. `each_word`: one segment per word
-/// (with its own time) instead of caption-line pieces.
+/// (with its own time) instead of caption-line pieces. `names`: spellings the model is told (the
+/// knowledge bank's for the game; none when the words feed the bank, or it would only hear back
+/// what it was told).
+#[allow(clippy::too_many_arguments)]
 pub fn words(
     video: &Path,
     track: Option<usize>,
@@ -231,9 +240,10 @@ pub fn words(
     models: &Path,
     language: &str,
     each_word: bool,
+    names: &[String],
 ) -> Result<Vec<cues::Segment>, String> {
     let threads = threads_for(std::thread::available_parallelism().map_or(1, |n| n.get()));
-    words_watched(video, track, range, models, language, each_word, threads, None)
+    words_watched(video, track, range, models, language, each_word, threads, None, names)
 }
 
 /// [`words`] with `threads`, telling `watch` how far it is and stopping when it says so.
@@ -247,6 +257,7 @@ pub fn words_watched(
     each_word: bool,
     threads: usize,
     watch: Option<&Listening>,
+    names: &[String],
 ) -> Result<Vec<cues::Segment>, String> {
     if !cpu_supported() || !model::installed(models) {
         return Err("captions aren't available on this PC".into());
@@ -255,7 +266,7 @@ pub fn words_watched(
     // Without each word (a whole video's words for highlights) the standard model is enough and
     // several times faster than the better ones.
     let model = if each_word { model::whisper(models, true) } else { models.join(model::WHISPER.name) };
-    Ok(listen_to(video, &audio, models, &model, language, each_word, threads, watch)?
+    Ok(listen_to(video, &audio, models, &model, language, each_word, threads, watch, names)?
         .into_iter()
         .map(|s| cues::Segment { start_ms: s.start_ms + range.0, end_ms: s.end_ms + range.0, ..s })
         .collect())
@@ -263,16 +274,17 @@ pub fn words_watched(
 
 /// The words said in `audio` (mono at [`backsight_encode::media::SPEECH_RATE`], read from
 /// `video`), times from the start of `audio`. The models load once per call, so many short pieces
-/// put together (silence between) cost one load. `language` and `each_word` are as for [`words`].
+/// put together (silence between) cost one load. `language`, `each_word` and `names` are as for [`words`].
 pub fn words_in(
     video: &Path,
     audio: &[f32],
     models: &Path,
     language: &str,
     each_word: bool,
+    names: &[String],
 ) -> Result<Vec<cues::Segment>, String> {
     let threads = threads_for(std::thread::available_parallelism().map_or(1, |n| n.get()));
-    listen_to(video, audio, models, &model::whisper(models, each_word), language, each_word, threads, None)
+    listen_to(video, audio, models, &model::whisper(models, each_word), language, each_word, threads, None, names)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -285,6 +297,7 @@ fn listen_to(
     each_word: bool,
     threads: usize,
     watch: Option<&Listening>,
+    names: &[String],
 ) -> Result<Vec<cues::Segment>, String> {
     if !cpu_supported() || !model::installed(models) {
         return Err("captions aren't available on this PC".into());
@@ -294,7 +307,7 @@ fn listen_to(
         model,
         &models.join(model::VAD.name),
         language,
-        &whisper::prompt(video),
+        &backsight_knowledge::words::prompt(&whisper::prompt(video), names),
         threads,
         each_word,
         watch,
@@ -303,6 +316,16 @@ fn listen_to(
     .map_err(|e| match e {
         whisper::Error::Model(e) | whisper::Error::Run(e) => e,
     })
+}
+
+/// `said` without the pieces that are a game's known voice line (`lines`, normalised).
+pub fn without_voice_lines(said: Vec<cues::Segment>, lines: &[String]) -> Vec<cues::Segment> {
+    if lines.is_empty() {
+        return said;
+    }
+    let texts: Vec<&str> = said.iter().map(|s| s.text.as_str()).collect();
+    let (drop, _) = backsight_knowledge::words::voice_lines_in(&texts, lines);
+    said.into_iter().zip(drop).filter(|(_, d)| !d).map(|(s, _)| s).collect()
 }
 
 /// Writes `text` to `path` through `<path>.part`; never replaces a file already there.
@@ -339,6 +362,19 @@ fn background() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_voice_lines_leave_captions_and_known_names_reach_the_prompt() {
+        let seg = |text: &str| cues::Segment { start_ms: 0, end_ms: 1, text: text.into(), no_speech: 0.0 };
+        let said = vec![seg("Spike planted!"), seg("nice one"), seg("spike planted")];
+        let kept = without_voice_lines(said.clone(), &["spike planted".into()]);
+        assert_eq!(kept, vec![seg("nice one")]);
+        assert_eq!(without_voice_lines(said.clone(), &[]), said, "an empty bank leaves them all");
+        let base = whisper::prompt(Path::new(r"C:\V\Valorant 2026-11-08 14.03.07.mp4"));
+        let names = ["Jett".to_owned(), "Sova".to_owned()];
+        assert_eq!(backsight_knowledge::words::prompt(&base, &names), "A Backsight clip of Valorant. Jett, Sova.");
+        assert_eq!(backsight_knowledge::words::prompt(&base, &[]), base, "no names: today's prompt");
+    }
 
     #[test]
     fn the_chosen_language_goes_to_the_captions_process() {
@@ -418,7 +454,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let job = Job { clip: dir.path().join("none.mp4"), track: None, language: "auto".into() };
         let expected = if cpu_supported() { NOT_DOWNLOADED } else { OLD_CPU };
-        assert_eq!(run(&job, dir.path()), Outcome::Failed(expected.into()));
+        assert_eq!(run(&job, dir.path(), &Default::default()), Outcome::Failed(expected.into()));
     }
 
     /// An MP4 clip (x264 + AAC) with the sound of `wav`: 16-bit PCM, mono, 16 kHz.
@@ -464,11 +500,29 @@ mod tests {
         let clip = clip_from_wav(&wav, dir.path());
         let srt = captions_path(&clip);
         let started = std::time::Instant::now();
-        let outcome = run(&Job { clip, track: None, language: "auto".into() }, &models);
+        let outcome = run(&Job { clip, track: None, language: "auto".into() }, &models, &Default::default());
         println!("{outcome:?} in {:.1?}", started.elapsed());
         assert_eq!(outcome, Outcome::Written(srt.clone()));
         let text = fs::read_to_string(&srt).unwrap();
         println!("{text}");
         assert!(text.contains(" --> "));
+    }
+
+    /// Listening while watched (as highlights and the Learn page do): it hears the speech every
+    /// time, and a stop set before stops it. Models in `BACKSIGHT_CAPTIONS_MODELS`, a video with
+    /// speech in its first 5 minutes in `BACKSIGHT_LISTEN_VIDEO`.
+    #[test]
+    #[ignore = "needs the downloaded models and a video with speech"]
+    fn listening_while_watched_hears_and_stops() {
+        let models = PathBuf::from(std::env::var("BACKSIGHT_CAPTIONS_MODELS").expect("models folder"));
+        let video = PathBuf::from(std::env::var("BACKSIGHT_LISTEN_VIDEO").expect("a video"));
+        for _ in 0..3 {
+            let watch = Listening::default();
+            let heard = words_watched(&video, None, (0, 300_000), &models, "auto", false, 2, Some(&watch), &[]);
+            assert!(heard.as_ref().is_ok_and(|w| !w.is_empty()), "{heard:?}");
+        }
+        let watch = Listening::default();
+        watch.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(words_watched(&video, None, (0, 300_000), &models, "auto", false, 2, Some(&watch), &[]).is_err());
     }
 }

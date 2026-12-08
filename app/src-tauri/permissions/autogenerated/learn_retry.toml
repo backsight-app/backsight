@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-learn-retry"
+description = "Enables the learn_retry command without any pre-configured scope."
+commands.allow = ["learn_retry"]
+
+[[permission]]
+identifier = "deny-learn-retry"
+description = "Denies the learn_retry command without any pre-configured scope."
+commands.deny = ["learn_retry"]

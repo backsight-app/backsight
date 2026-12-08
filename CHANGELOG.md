@@ -2,6 +2,38 @@
 
 Each release lists **Major** and **Minor** changes. Versions are `0.1.<build>`; the newest section is also the release's notes on the [Releases page](https://github.com/backsight-app/backsight/releases).
 
+## 0.1.24 - 2026-12-07
+
+### Major
+
+- Backsight learns from your videos, on your PC only: names said in a game are spelled the way earlier videos of it were, a game's own voice lines (heard in three or more of its videos) are left out of captions and never picked as highlights, the parts of the picture a game never changes (health bars, maps) are known from the first second of its next short, and the kind of video is remembered per game. The highlights sheet says what it used, each with **This was wrong** to stop it at once. All of it is kept in one file on the PC; an AI helper gets only a short note of it.
+- New **Learn** page: add video files to learn a game from (pick them or drop them on the page), your own recordings or other people's videos, and say which game each one is and whose it is. Your own videos count most. **Forget this video** removes what was learned only from it; the file stays.
+- The Learn page can download a video from its link (YouTube and many other sites), up to 1080p, after one press of **Get the downloader** (yt-dlp and Deno, fetched from their own pages, checked and kept up to date by Backsight). The row shows how far it is, with **Stop** and **Try again**, and the game is guessed from the title. Downloads go to the new **Learning videos folder** (General page), next to your clips, never mixed with them. Download only videos you may download; YouTube's terms apply.
+- Backsight now learns from each video on the Learn page by itself once its game is chosen: it listens to what is said (with the captions model) and keeps the names and the game's own voice lines, one video at a time, in the background, never while you record. The row shows how far it is; **Stop** keeps what was heard, **Resume** goes on from there and **Start over** forgets that video's lessons and listens again. A notification says when a video is learned.
+- Each learned video on the Learn page shows **What Backsight learned** from it: the names and the game's own lines it heard, how many videos each was heard in, and **This was wrong** on each one. **Delete the video, keep what was learned** sends the video file to the Recycle Bin; what was learned stays.
+- The Learn page also learns the style of short videos (up to 3 minutes), such as Shorts by creators you like: how soon the action starts, how often the shot changes, how fast people talk and how long they are. Once 3 short videos of a game say it, your shorts of that game open the same time before the action as theirs do (instead of always 5 seconds), and the highlights sheet says so, with **This was wrong**.
+- Fixed: a video link YouTube refused now says why (for example "sign in to prove it isn't a bot") instead of "can't be downloaded right now", and Backsight updates the downloader and tries once more when that may help.
+- Fixed: listening to what is said in a long video (Find highlights with the AI helper, and the Learn page) could stop part way with an error, from a fault in the speech library's stop check.
+
+### Minor
+
+- Safer with videos from elsewhere: the Library's pictures and previews, a video's still in the highlights sheet and joining a download are made in a separate helper, so a damaged video can no longer close Backsight (and lose your instant replay).
+- An AI helper key works only at the address it was saved with, and is never sent over plain `http://` except to your own PC. If you had typed in your own address for a service, enter the key once more.
+- Backsight opens only files on your PC's drives (or a network drive you connected as a letter, like Z:), never a network address typed in another way.
+- The downloader's tools only update to versions that have been out for 2 days, and never to an older version.
+- Downloaded videos can't get a name that hides their real file type or that Windows keeps for devices.
+- **Delete the video, keep what was learned** is offered only for videos Backsight downloaded, and only deletes them from your Learning videos folder.
+- Typing with AltGr (Polish, German and other keyboards) no longer sets off a Ctrl+Alt hotkey.
+- A clips folder at the top of a drive (like `D:\`) shows only the clips at that level, not every folder on the drive, and very deep folders are skipped.
+- An unplugged drive no longer empties the Library's memory of its clips.
+- 4K recording to a slow hard drive no longer stops with "the drive couldn't keep up" during a short pause.
+- A recording saved again after a crash is no longer kept twice.
+- A short whose half-made file went missing is no longer made again when the short already exists.
+- Lossless audio shows its real bitrate, and sliders always land on a step.
+- The Learn page says when a step couldn't be kept, a game's on-screen layout is learned again after its size changes, and the knowledge bank's size limit removes old one-off facts first, never your own choices.
+- Leftover temporary files from the knowledge bank and the downloader are cleaned up, also after the Learning videos folder moves.
+- The privacy page and the Diagnostics page now say exactly what logs, problem reports, the knowledge bank and uninstalling keep.
+
 ## 0.1.22 - 2026-11-27
 
 ### Major

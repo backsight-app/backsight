@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-downloader-status"
+description = "Enables the downloader_status command without any pre-configured scope."
+commands.allow = ["downloader_status"]
+
+[[permission]]
+identifier = "deny-downloader-status"
+description = "Denies the downloader_status command without any pre-configured scope."
+commands.deny = ["downloader_status"]

@@ -3,7 +3,10 @@ name: Release
 # Every change on main that passes CI becomes a signed release (ADR 0014): the installer, its
 # signature and latest.json, which the Update button reads. Public repository only.
 # It is installed on clean Windows machines first, then published as a prerelease that only early
-# testers get (the `early` release holds their latest.json); promote.yml makes it latest after 48 h.
+# testers get (the `early` release holds their latest.json); promote.yml makes it latest after 24 h.
+# The build never sees the signing key: npm packages and every crate's build script run there. Only
+# the `sign` job, in the `release` environment (main only), signs the tested installer, running no
+# install scripts.
 on:
   workflow_run:
     workflows: [CI]
@@ -11,7 +14,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -26,6 +29,7 @@ jobs:
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      notes: ${{ steps.version.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -67,14 +71,8 @@ jobs:
           if ((git rev-parse FETCH_HEAD) -ne $env:HEAD_SHA) { throw "$env:HEAD_SHA is not the newest main; not releasing it." }
           $Last = git tag -l 'v0.1.*' | ForEach-Object { [int]($_ -replace '^v0\.1\.', '') } | Measure-Object -Maximum
           $Version = "0.1.$([int]$Last.Maximum + 1)"
-          # A draft left by a failed install test has no tag yet: drop it, or this build would
-          # publish under its tag, commit and notes.
-          while ((gh release view "v$Version" --repo $env:REPO --json isDraft --jq .isDraft 2>$null) -eq 'true') {
-            gh release delete "v$Version" --repo $env:REPO --yes
-          }
           $Conf = 'app/src-tauri/tauri.conf.json'
-          # The signed update files (.sig, latest.json) only here: local builds have no key.
-          (Get-Content $Conf -Raw) -replace '"version": "[^"]*"', "`"version`": `"$Version`"" -replace '"bundle": \{', '"bundle": { "createUpdaterArtifacts": true,' | Set-Content $Conf -NoNewline
+          (Get-Content $Conf -Raw) -replace '"version": "[^"]*"', "`"version`": `"$Version`"" | Set-Content $Conf -NoNewline
           (Get-Content Cargo.toml -Raw) -replace '(\[workspace\.package\]\r?\nversion = )"[^"]*"', "`$1`"$Version`"" | Set-Content Cargo.toml -NoNewline
           # The two edits above (and the Cargo.lock they cause) are the release's own: don't let them
           # stamp the build "plus uncommitted changes" (app/src-tauri/build.rs asks git status).
@@ -95,23 +93,8 @@ jobs:
           "version=$Version" >> $env:GITHUB_OUTPUT
           $End = "N$([guid]::NewGuid().ToString('N'))"
           "notes<<$End`n$Notes`n$End" >> $env:GITHUB_OUTPUT
-      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
-        with:
-          projectPath: app
-          tagName: v${{ steps.version.outputs.version }}
-          commitish: ${{ github.event.workflow_run.head_sha }}
-          releaseName: Backsight ${{ steps.version.outputs.version }}
-          releaseBody: |
-            **Installer:** `Backsight_${{ steps.version.outputs.version }}_x64-setup.exe` below. Installed copies update automatically.
-
-            ${{ steps.version.outputs.notes }}
-          # A draft until every file is up: latest.json must never point at a half-uploaded release.
-          releaseDraft: true
-          prerelease: false
+      - run: npm run tauri build
+        working-directory: app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: installer
@@ -141,9 +124,71 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.release.outputs.version }}
 
-  publish:
+  # Signs the installer that passed the install test and uploads it as a draft release. No project
+  # code runs here: `npm ci --ignore-scripts` only unpacks the pinned Tauri CLI that signs.
+  sign:
     needs: [release, install-test]
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.release.outputs.version }}
+      NOTES: ${{ needs.release.outputs.notes }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+          sparse-checkout: app
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        working-directory: app
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: installer
+          path: out
+      - name: Sign and upload a draft
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: |
+          $Exe = "Backsight_$($env:VERSION)_x64-setup.exe"
+          Push-Location app
+          npx tauri signer sign "../out/$Exe"
+          if ($LASTEXITCODE) { throw 'signing failed' }
+          Pop-Location
+          Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY
+          $Body = "**Installer:** ``$Exe`` below. Installed copies update automatically.`n`n$($env:NOTES)"
+          $Sig = (Get-Content "out/$Exe.sig" -Raw).Trim()
+          $Url = "https://github.com/$($env:GH_REPO)/releases/download/v$($env:VERSION)/$Exe"
+          $Platform = @{ signature = $Sig; url = $Url }
+          [ordered]@{
+            version = $env:VERSION; notes = $Body; pub_date = (Get-Date).ToUniversalTime().ToString('o')
+            platforms = [ordered]@{ 'windows-x86_64' = $Platform; 'windows-x86_64-nsis' = $Platform }
+          } | ConvertTo-Json -Depth 4 | Set-Content out/latest.json -Encoding utf8NoBOM
+          Set-Content out/notes.md $Body -Encoding utf8NoBOM
+          # A draft left by a failed run has no tag yet: drop it, or this one would publish under it.
+          while ((gh release view "v$($env:VERSION)" --json isDraft --jq .isDraft 2>$null) -eq 'true') {
+            gh release delete "v$($env:VERSION)" --yes
+          }
+          $global:LASTEXITCODE = 0
+          # A draft until every file is up: latest.json must never point at a half-uploaded release.
+          gh release create "v$($env:VERSION)" --draft --target $env:HEAD_SHA --title "Backsight $($env:VERSION)" `
+            --notes-file out/notes.md "out/$Exe" "out/$Exe.sig" out/latest.json
+          if ($LASTEXITCODE) { throw 'release upload failed' }
+
+  publish:
+    needs: [release, sign]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}

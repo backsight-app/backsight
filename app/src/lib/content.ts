@@ -90,14 +90,13 @@ export function fixCompatibility(s: any): string | null {
   return notes.length ? notes.join(" ") : null;
 }
 
-const LOSSLESS_KBPS: Record<string, number> = { flac: 900, alac: 1000, "pcm-16": 1536, "pcm-24": 2304, "pcm-32f": 3072 };
-
 /** Rough data rate of the current settings. `video` is null for constant-quality modes. */
 export function estimateKbps(s: any): { video: number | null; audio: number } {
   const enc = videoEncoder(s.video.encoder);
   const v = resolved(videoOptions(enc), s.video.encoder_options[enc?.id]);
   const aenc = audioEncoder(s.audio.encoder);
-  const perTrack = LOSSLESS_KBPS[aenc?.id] ?? resolved(aenc?.options ?? [], s.audio.encoder_options[aenc?.id]).bitrate ?? 192;
+  // A lossless format has no bitrate setting: its usual rate is in content/encoders.json.
+  const perTrack = aenc?.kbps ?? resolved(aenc?.options ?? [], s.audio.encoder_options[aenc?.id]).bitrate ?? 192;
   // Game-only audio replaces desktop loopback. Separate tracks add a copy of each source.
   const sources = Number(s.audio.desktop) + Number(s.audio.microphone);
   const tracks = sources === 0 ? 0 : 1 + (s.audio.separate_tracks ? sources : 0);

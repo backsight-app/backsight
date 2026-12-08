@@ -91,6 +91,9 @@ pub fn pieces_of(ask: &Ask, kind: &str) -> Vec<Piece> {
             if !kind.trim().is_empty() {
                 user["video_kind"] = json!(kind.trim());
             }
+            if !ask.known.trim().is_empty() {
+                user["known_from_earlier_videos"] = json!(ask.known.trim());
+            }
             let user = user.to_string();
             out.push(Piece { start_ms: start, end_ms: end, system: SYSTEM, longest: 0, user });
         }
@@ -106,11 +109,13 @@ fn secs(ms: u64) -> f64 {
 }
 
 /// How many words are sent, for "about 6,000 words" before asking an online service: those in an
-/// overlap count twice, as they are sent twice.
+/// overlap count twice, as they are sent twice; so does the note of what was learned, once per piece.
 pub fn words(ask: &Ask) -> usize {
     let spans = spans(ask);
     let times = |at: u64| spans.iter().filter(|s| inside(**s, ask.duration_ms, at)).count();
-    ask.said.iter().map(|s| s.text.split_whitespace().count() * times(s.start_ms)).sum()
+    let said: usize = ask.said.iter().map(|s| s.text.split_whitespace().count() * times(s.start_ms)).sum();
+    let note = ask.known.split_whitespace().count();
+    said + if note == 0 { 0 } else { note * pieces_of(ask, "").len() }
 }
 
 /// The answer's shape. Strict: every field required, nothing else allowed (what OpenAI's strict
@@ -167,6 +172,10 @@ pub fn preview(provider: &Provider, model: &str, address: &str, ask: &Ask) -> St
     out
 }
 
+/// A made-up note of what was learned, for **See what's sent**.
+pub const SAMPLE_NOTE: &str =
+    "Names often said in this game: Jett, Sova. Lines the game itself says, not the player: \"spike planted\".";
+
 /// A made-up ask for **Test** and for **See what's sent** before any video was searched.
 pub fn sample() -> Ask {
     let s = |start_ms: u64, text: &str| Said { start_ms, end_ms: start_ms + 3_000, text: text.into() };
@@ -189,6 +198,7 @@ pub fn sample() -> Ask {
             s(90_000, "Good game everyone, thanks for watching."),
         ],
         video_kind: String::new(),
+        known: String::new(),
     }
 }
 
@@ -253,6 +263,18 @@ mod tests {
         assert_eq!(pieces(&sample()), pieces_of(&sample(), ""));
         let shooter = Ask { video_kind: "a first-person shooter game".into(), ..sample() };
         assert_eq!(pieces(&shooter), told, "the ask carries its kind");
+    }
+
+    #[test]
+    fn what_was_learned_is_sent_only_when_there_is_some() {
+        let before = pieces(&sample());
+        // Today's question, to the byte, with nothing learned.
+        assert!(!before[0].user.contains("known_from_earlier_videos"));
+        assert_eq!(pieces(&Ask { known: " ".into(), ..sample() }), before);
+        let note = "Lines the game itself says, not the player: \"spike planted\".";
+        let told = pieces(&Ask { known: note.into(), ..sample() });
+        let user: Value = serde_json::from_str(&told[0].user).unwrap();
+        assert_eq!(user["known_from_earlier_videos"], note);
     }
 
     #[test]
@@ -368,6 +390,10 @@ mod tests {
     #[test]
     fn words_are_counted() {
         assert_eq!(words(&sample()), 28);
+        let pieces = pieces(&long(50)).len();
+        assert!(pieces > 1);
+        let known = Ask { known: "spike planted is a voice line".into(), ..long(50) };
+        assert_eq!(words(&known), words(&long(50)) + 6 * pieces, "the note goes with every piece");
     }
 
     #[test]

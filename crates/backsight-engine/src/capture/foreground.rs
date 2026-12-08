@@ -258,7 +258,12 @@ fn version_string(path: &str, key: &str) -> Option<String> {
             return None;
         }
         // `len` counts characters, the terminating null included.
-        let text = std::slice::from_raw_parts(ptr as *const u16, len as usize);
+        // A malformed file's length is not trusted past the end of `data`.
+        let room = (data.as_ptr_range().end as usize).saturating_sub(ptr as usize) / 2;
+        if (ptr as usize) < data.as_ptr() as usize {
+            return None;
+        }
+        let text = std::slice::from_raw_parts(ptr as *const u16, (len as usize).min(room));
         let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
         Some(String::from_utf16_lossy(&text[..end]))
     }

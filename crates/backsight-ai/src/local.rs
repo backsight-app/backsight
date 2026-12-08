@@ -60,10 +60,13 @@ pub fn starter(provider: &Provider) -> Option<(PathBuf, &Program)> {
 /// Whether `address` (the provider's own when empty) is this PC itself, where its program would be.
 pub fn on_this_pc(provider: &Provider, address: &str) -> bool {
     let address = if address.trim().is_empty() { provider.address.as_str() } else { address };
-    check_address(address).is_ok_and(|u| {
-        let host = u.host_str().unwrap_or("").trim_start_matches('[').trim_end_matches(']');
-        host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
-    })
+    check_address(address).is_ok_and(|u| is_this_pc(&u))
+}
+
+/// Whether `url` names this PC itself: `localhost` or a loopback address.
+pub(crate) fn is_this_pc(url: &reqwest::Url) -> bool {
+    let host = url.host_str().unwrap_or("").trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Starts `provider`'s own program, without a console window, and returns at once (it keeps

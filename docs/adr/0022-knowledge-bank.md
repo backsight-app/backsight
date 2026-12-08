@@ -1,6 +1,6 @@
 # 0022. Learn from videos into a local knowledge bank
 
-- **Status:** Accepted
+- **Status:** Accepted (videos added on a Learn page and their game kept in the bank: [ADR 0024](0024-learn-page-and-downloader.md))
 - **Date:** 2026-11-23 (accepted 2026-11-24)
 
 ## Context

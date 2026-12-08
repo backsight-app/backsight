@@ -563,9 +563,7 @@ pub fn after_recording(app: &AppHandle, saved: &[PathBuf]) {
 #[tauri::command]
 pub fn find_highlights(app: AppHandle, path: String, ask: Option<String>) -> Result<(), String> {
     let path = PathBuf::from(path);
-    if !path.is_file() {
-        return Err("Backsight can't find that file any more.".into());
-    }
+    backsight_engine::library::picked_file(&path)?;
     let settings = Settings::load().map_err(|e| format!("Backsight couldn't read your settings: {e}"))?;
     let ask = match ask.as_deref() {
         None => None,
@@ -674,6 +672,11 @@ pub fn open_highlights_source(path: String) -> Result<(), String> {
     let found = matches!(status_of(&mut state(), &path), Some(Status::Found { .. }));
     if !found && highlights::kept(&path, length).is_none() {
         return Err("Find highlights in this file first.".into());
+    }
+    // Windows opens it by its extension: only a video, never a program that also passed as one.
+    backsight_engine::library::picked_file(&path)?;
+    if !backsight_engine::library::is_media(&path) {
+        return Err("Backsight only opens videos here.".into());
     }
     backsight_engine::system::open_path(&path, false).map_err(|e| {
         tracing::warn!("opening {} failed: {e}", path.display());

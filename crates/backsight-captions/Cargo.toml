@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 backsight-config.workspace = true
 backsight-encode.workspace = true
+backsight-knowledge.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 # whisper.cpp, built from source with CMake, CPU only (no GPU features).

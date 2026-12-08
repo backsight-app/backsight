@@ -17,6 +17,7 @@ backsight-engine = { path = "crates/backsight-engine" }
 backsight-captions = { path = "crates/backsight-captions" }
 backsight-highlights = { path = "crates/backsight-highlights" }
 backsight-ai = { path = "crates/backsight-ai" }
+backsight-knowledge = { path = "crates/backsight-knowledge" }
 
 directories = "6"
 serde = { version = "1", features = ["derive"] }

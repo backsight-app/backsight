@@ -3,7 +3,7 @@
 # `VC\Tools\MSVC\<ver>\bin\Hostx64\x64`, and `third_party\ffmpeg\bin` on PATH):
 #   cargo +nightly fuzz run <target> -- -max_total_time=600
 # Targets: settings, obs, json_apps, ini_and_registry, names, media, ai_answer, captions, shorts,
-# highlights, facecam, languages, ollama. Seed `corpus/<target>/`
+# highlights, facecam, languages, ollama, knowledge, download. Seed `corpus/<target>/`
 # with real files (an OBS basic.ini + NUL + scene JSON, the media fixtures, ...) first.
 [package]
 name = "backsight-fuzz"
@@ -21,6 +21,7 @@ backsight-engine = { path = "../crates/backsight-engine" }
 backsight-encode = { path = "../crates/backsight-encode" }
 backsight-ai = { path = "../crates/backsight-ai" }
 backsight-captions = { path = "../crates/backsight-captions" }
+backsight-knowledge = { path = "../crates/backsight-knowledge" }
 toml = "1"
 serde_json = "1"
 
@@ -113,6 +114,19 @@ bench = false
 [[bin]]
 name = "ollama"
 path = "fuzz_targets/ollama.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "knowledge"
+path = "fuzz_targets/knowledge.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "download"
+path = "fuzz_targets/download.rs"
 test = false
 doc = false
 bench = false

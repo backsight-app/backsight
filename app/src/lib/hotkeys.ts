@@ -17,8 +17,11 @@ function keyName(code: string): string | null {
   return RENAMED[code] ?? (SAME_NAME.has(code) ? code : null);
 }
 
-const modifiers = (e: KeyboardEvent | MouseEvent) =>
-  [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(Boolean) as string[];
+// AltGr (right Alt on many layouts) arrives as Ctrl+Alt; Backsight's engine counts it as neither.
+const modifiers = (e: KeyboardEvent | MouseEvent) => {
+  const altGr = e.getModifierState?.("AltGraph") ?? false;
+  return [e.ctrlKey && !altGr && "Ctrl", e.altKey && !altGr && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(Boolean) as string[];
+};
 
 /** Null while only modifiers are held. */
 export function comboFromKeyboard(e: KeyboardEvent): string | null {

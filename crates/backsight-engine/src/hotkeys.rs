@@ -41,6 +41,41 @@ pub enum Input {
     Key(&'static str),
 }
 
+/// AltGr (the right Alt on Polish, Czech, German and other layouts) types letters: Windows sends
+/// it as a made-up left Ctrl and the right Alt, with the same message time. Neither is a modifier
+/// then, or typing "ś" (AltGr+S) in chat would be Ctrl+Alt+S.
+#[derive(Debug, Default)]
+pub struct AltGr {
+    /// When left Ctrl last went down (message time, ms), while it is held.
+    ctrl_at: Option<u32>,
+    /// The right Alt is down as AltGr.
+    held: bool,
+}
+
+impl AltGr {
+    /// What of `input` (`down`, at message time `at`) reaches the [`Matcher`]: nothing, itself,
+    /// or a left Ctrl release (the made-up Ctrl that came with AltGr).
+    pub fn filter(&mut self, input: Input, down: bool, at: u32) -> Option<(Input, bool)> {
+        match input {
+            // While AltGr is held, its made-up Ctrl repeats too: no Ctrl then.
+            Input::Modifier(Modifier::LCtrl) if down && self.held => return None,
+            // The first press only: a held Ctrl's repeats would make any right Alt look like AltGr.
+            Input::Modifier(Modifier::LCtrl) if down => _ = self.ctrl_at.get_or_insert(at),
+            Input::Modifier(Modifier::LCtrl) => self.ctrl_at = None,
+            Input::Modifier(Modifier::RAlt) if self.held => {
+                self.held = down; // auto-repeat, or AltGr goes up
+                return None;
+            }
+            Input::Modifier(Modifier::RAlt) if down && self.ctrl_at == Some(at) => {
+                self.held = true;
+                return Some((Input::Modifier(Modifier::LCtrl), false));
+            }
+            _ => {}
+        }
+        Some((input, down))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event<A> {
     Pressed(A),
@@ -178,6 +213,30 @@ mod tests {
     /// Feeds `(input, down)` pairs and collects the events.
     fn run(m: &mut Matcher<Act>, seq: &[(Input, bool)]) -> Vec<Event<Act>> {
         seq.iter().filter_map(|(i, d)| m.input(*i, *d)).collect()
+    }
+
+    #[test]
+    fn altgr_typing_a_letter_is_no_hotkey() {
+        let mut m = Matcher::new(&BTreeMap::from([(Act::Shot, "Ctrl+Alt+S".parse().unwrap())]));
+        let mut g = AltGr::default();
+        let mut feed = |seq: &[(Input, bool, u32)]| -> Vec<Event<Act>> {
+            seq.iter().filter_map(|&(i, d, t)| g.filter(i, d, t)).filter_map(|(i, d)| m.input(i, d)).collect()
+        };
+        // AltGr+S ("ś" on a Polish keyboard): the made-up left Ctrl and the right Alt at one time.
+        let typed = [(M(LCtrl), true, 100), (M(RAlt), true, 100), (M(RAlt), true, 130), (Key("S"), true, 150)];
+        assert_eq!(feed(&typed), []);
+        assert_eq!(feed(&[(Key("S"), false, 160), (M(LCtrl), false, 170), (M(RAlt), false, 170)]), []);
+        // Left Ctrl held, then the right Alt a moment later: a real Ctrl+Alt+S.
+        let real = [(M(LCtrl), true, 200), (M(RAlt), true, 260), (Key("S"), true, 300)];
+        assert_eq!(feed(&real), [Event::Pressed(Act::Shot)]);
+        feed(&[(Key("S"), false, 310), (M(RAlt), false, 320), (M(LCtrl), false, 330)]);
+        // Left Ctrl held until it repeats, the right Alt in the same tick as a repeat: still real.
+        let held = [(M(LCtrl), true, 400), (M(LCtrl), true, 900), (M(RAlt), true, 900), (Key("S"), true, 950)];
+        assert_eq!(feed(&held), [Event::Pressed(Act::Shot)]);
+        feed(&[(Key("S"), false, 960), (M(RAlt), false, 970), (M(LCtrl), false, 980)]);
+        // AltGr held until both repeat: the repeated made-up Ctrl is no Ctrl.
+        let long = [(M(LCtrl), true, 1000), (M(RAlt), true, 1000), (M(LCtrl), true, 1500), (M(RAlt), true, 1500)];
+        assert_eq!(feed(&[&long[..], &[(Key("S"), true, 1550)]].concat()), []);
     }
 
     #[test]
