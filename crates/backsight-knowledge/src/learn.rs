@@ -11,10 +11,11 @@ use std::path::Path;
 pub mod state {
     /// Added, nothing learned yet.
     pub const READY: &str = "ready";
-    /// A link waiting for its download.
+    /// A link waiting for its download, or downloading: only in rows from before 0.1.25, when
+    /// Backsight downloaded links ([`crate::Bank::learn_links_left`]).
     pub const WAITING: &str = "waiting";
     pub const DOWNLOADING: &str = "downloading";
-    /// A download or learning that failed, or a download stopped (`error` says why): Try again.
+    /// Learning that failed (`error` says why): Try again. Also a link that never became a file.
     pub const FAILED: &str = "failed";
     /// Being learned from now.
     pub const LEARNING: &str = "learning";
@@ -164,59 +165,18 @@ impl Bank {
         })
     }
 
-    /// Whether the video at `url` is already listed as a file (downloaded before), so it isn't
-    /// downloaded and counted a second time.
-    pub fn learn_has_link(&self, url: &str) -> bool {
-        self.db
-            .query_row(
-                "SELECT 1 FROM videos WHERE source_url = ?1 AND ident != ?2 AND state != ''",
-                params![url, format!("link:{url}")],
-                |_| Ok(()),
-            )
-            .optional()
-            .is_ok_and(|r| r.is_some())
-    }
-
     /// Video `id`'s [`crate::ident`], if it is listed.
     pub fn learn_ident(&self, id: i64) -> Option<String> {
         self.db.query_row("SELECT ident FROM videos WHERE id = ?1", [id], |r| r.get(0)).optional().ok().flatten()
     }
 
-    /// Lists the link `url` on the Learn page to be downloaded (again, when it failed before).
-    /// Returns its id. Someone else's until the user says otherwise.
-    pub fn learn_add_link(&self, url: &str, now_ms: u64) -> rusqlite::Result<i64> {
-        self.in_one(|b| {
-            let id = b.db.query_row(
-                "INSERT INTO videos (ident, name, game, own, added_ms, title, source_url, state)
-                 VALUES (?1, ?2, '', 0, ?3, ?2, ?2, ?4)
-                 ON CONFLICT(ident) DO UPDATE SET added_ms = ?3
-                 RETURNING id",
-                params![format!("link:{url}"), url, now_ms as i64, state::WAITING],
-                |r| r.get(0),
-            )?;
-            b.db.execute(
-                "UPDATE videos SET state = ?2, error = '' WHERE id = ?1 AND state IN ('', ?3)",
-                params![id, state::WAITING, state::FAILED],
-            )?;
-            Ok(id)
-        })
-    }
-
-    /// The links to download, oldest first (one cut off by a crash or quit too): id and link.
-    pub fn learn_to_download(&self) -> rusqlite::Result<Vec<(i64, String)>> {
-        let mut q =
-            self.db.prepare("SELECT id, source_url FROM videos WHERE state IN (?1, ?2) ORDER BY added_ms, id")?;
-        q.query_map(params![state::WAITING, state::DOWNLOADING], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
-    }
-
-    /// Link `id`'s download state, and why it failed. Only while it is a link: a downloaded video
-    /// keeps its state (a Stop or Try again pressed as its download ended).
-    pub fn learn_state(&self, id: i64, state: &str, error: &str) -> rusqlite::Result<()> {
+    /// Links listed while Backsight still downloaded them (before 0.1.25) that never became a
+    /// file: each now says to add the file instead (Forget removes the row). Returns how many.
+    pub fn learn_links_left(&self, error: &str) -> rusqlite::Result<usize> {
         self.db.execute(
-            "UPDATE videos SET state = ?2, error = ?3 WHERE id = ?1 AND path = ''",
-            params![id, state, error],
-        )?;
-        Ok(())
+            "UPDATE videos SET state = ?2, error = ?3 WHERE path = '' AND state IN (?1, ?4, ?2) AND error != ?3",
+            params![state::WAITING, state::FAILED, error, state::DOWNLOADING],
+        )
     }
 
     /// Video file `id`'s learning state, and why it failed (never a link still to download).
@@ -269,46 +229,6 @@ impl Bank {
             params![id, state::READY],
         )?;
         Ok(())
-    }
-
-    /// A link's title, and its game guessed from it, unless the user chose one.
-    pub fn learn_titled(&self, id: i64, title: &str, game: &str) -> rusqlite::Result<()> {
-        self.db.execute(
-            "UPDATE videos SET title = ?2, game = CASE WHEN chosen = 1 OR ?3 = '' THEN game ELSE ?3 END WHERE id = ?1",
-            params![id, title, game],
-        )?;
-        if !game.is_empty() {
-            self.db.execute("UPDATE videos SET chosen = 1 WHERE id = ?1", [id])?;
-        }
-        Ok(())
-    }
-
-    /// Link `id` was downloaded to `a.path`: the row becomes that file's (`a.ident`), ready to
-    /// learn. When the bank already knew that file (added before), that row takes the link and
-    /// this one goes. Returns the row's id.
-    pub fn learn_downloaded(&self, id: i64, a: &Added, now_ms: u64) -> rusqlite::Result<i64> {
-        self.in_one(|b| {
-            let other: Option<i64> = b
-                .db
-                .query_row("SELECT id FROM videos WHERE ident = ?1 AND id != ?2", params![a.ident, id], |r| r.get(0))
-                .optional()?;
-            if let Some(other) = other {
-                b.db.execute(
-                    "UPDATE videos SET source_url = (SELECT source_url FROM videos WHERE id = ?2),
-                         title = (SELECT title FROM videos WHERE id = ?2), path = ?3, name = ?4, bytes = ?5,
-                         state = CASE WHEN state = '' THEN ?6 ELSE state END, added_ms = ?7
-                     WHERE id = ?1",
-                    params![other, id, a.path, a.name, a.bytes as i64, state::READY, now_ms as i64],
-                )?;
-                b.db.execute("DELETE FROM videos WHERE id = ?1", [id])?;
-                return Ok(other);
-            }
-            b.db.execute(
-                "UPDATE videos SET ident = ?2, path = ?3, name = ?4, bytes = ?5, state = ?6, error = '' WHERE id = ?1",
-                params![id, a.ident, a.path, a.name, a.bytes as i64, state::READY],
-            )?;
-            Ok(id)
-        })
     }
 
     /// The Learn page's videos, newest first.
@@ -698,47 +618,27 @@ mod tests {
     }
 
     #[test]
-    fn a_link_waits_downloads_and_becomes_its_file() {
+    fn a_link_left_from_the_downloader_says_to_add_the_file() {
         let (_d, b) = bank();
-        let url = "https://www.youtube.com/watch?v=RvKwNAgp9sE";
-        let id = b.learn_add_link(url, NOW).unwrap();
-        assert_eq!(b.learn_add_link(url, NOW + 1).unwrap(), id, "the same link once");
-        assert_eq!(b.learn_to_download().unwrap(), [(id, url.to_owned())]);
-        let l = &b.learn_list().unwrap()[0];
-        assert_eq!((l.state.as_str(), l.own, l.game.as_str(), l.title.as_str()), (state::WAITING, false, "", url));
-        b.learn_titled(id, "SWIFTPLAY BREEZE VALORANT Full Gameplay!", "Valorant").unwrap();
-        b.learn_state(id, state::FAILED, "Stopped.").unwrap();
-        assert!(b.learn_to_download().unwrap().is_empty(), "a failed one waits for Try again");
-        b.learn_add_link(url, NOW + 2).unwrap();
-        assert_eq!(b.learn_list().unwrap()[0].error, "", "tried again");
-        let file = Added {
-            ident: "file1",
-            path: r"D:\L.mp4",
-            name: "v.mp4",
-            title: "",
-            source_url: "",
-            game: "",
-            own: false,
-            bytes: 9,
+        let link = |n: &str, st: &str, path: &str| {
+            b.db.execute(
+                "INSERT INTO videos (ident, name, game, own, added_ms, title, source_url, state, path)
+                 VALUES (?1, ?1, '', 0, 1, ?1, ?1, ?2, ?3)",
+                params![n, st, path],
+            )
+            .unwrap();
         };
-        assert_eq!(b.learn_downloaded(id, &file, NOW + 3).unwrap(), id);
-        let l = &b.learn_list().unwrap()[0];
-        assert_eq!(
-            (l.state.as_str(), l.path.as_str(), l.bytes, l.game.as_str()),
-            (state::READY, r"D:\L.mp4", 9, "Valorant")
-        );
-        assert_eq!(l.source_url, url);
-        assert!(b.learn_has_link(url), "downloaded: not downloaded again");
-        assert!(!b.learn_has_link("https://example.com/other"));
-        assert_eq!(b.chosen(r"D:\L.mp4"), Some(("Valorant".into(), false)));
-        // The same file known before: that row takes the link.
-        let url2 = "https://example.com/v2";
-        let seen =
-            b.video(&Video { ident: "file2".into(), name: "x.mp4".into(), game: "x".into(), own: true }, NOW).unwrap();
-        let id2 = b.learn_add_link(url2, NOW).unwrap();
-        let file2 = Added { ident: "file2", path: "x.mp4", ..file };
-        assert_eq!(b.learn_downloaded(id2, &file2, NOW + 4).unwrap(), seen);
-        assert_eq!(b.learn_list().unwrap().iter().filter(|v| v.source_url == url2).count(), 1);
+        link("https://a", state::WAITING, "");
+        link("https://b", state::DOWNLOADING, "");
+        link("https://c", state::LEARNED, "c.mp4");
+        assert_eq!(b.learn_links_left("Add the file.").unwrap(), 2);
+        assert_eq!(b.learn_links_left("Add the file.").unwrap(), 0, "once");
+        let rows = b.learn_list().unwrap();
+        let st = |n: &str| rows.iter().find(|v| v.name == n).map(|v| (v.state.clone(), v.error.clone())).unwrap();
+        assert_eq!(st("https://a"), (state::FAILED.into(), "Add the file.".into()));
+        assert_eq!(st("https://b"), (state::FAILED.into(), "Add the file.".into()));
+        assert_eq!(st("https://c"), (state::LEARNED.into(), String::new()), "a downloaded video stays as it was");
+        assert!(b.learn_to_learn().unwrap().is_empty(), "a link is never learned from");
     }
 
     #[test]
@@ -760,9 +660,13 @@ mod tests {
         assert!(b.learn_to_learn().unwrap().is_empty(), "no game chosen: nothing to learn yet");
         b.choose(id, "Valorant", false).unwrap();
         assert_eq!(b.learn_to_learn().unwrap(), [(id, r"D:1.mp4".to_owned(), 0, false)]);
-        // Download states never touch a file's row, learning states never a link's.
-        b.learn_state(id, state::FAILED, "You stopped the download.").unwrap();
-        let link = b.learn_add_link("https://example.com/w", NOW).unwrap();
+        // Learning states never touch a link's row (one from before 0.1.25).
+        b.db.execute(
+            "INSERT INTO videos (ident, name, game, own, added_ms, source_url, state) VALUES ('link:w', 'w', '', 0, 1, 'w', ?1)",
+            [state::WAITING],
+        )
+        .unwrap();
+        let link = b.db.last_insert_rowid();
         b.learn_stage_state(link, state::LEARNING, "").unwrap();
         let st = |id| b.learn_list().unwrap().into_iter().find(|v| v.id == id).unwrap();
         assert_eq!((st(id).state, st(link).state), (state::READY.into(), state::WAITING.into()));

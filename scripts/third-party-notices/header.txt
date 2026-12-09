@@ -17,7 +17,6 @@ Contents
   5. JavaScript in Backsight's window
   6. NSIS (the installer)
   7. Speech models (downloaded only when you press Download captions)
-  8. The video downloader (downloaded only when you press Get the downloader)
 
 This file is made by scripts/third-party-notices.ps1; don't edit it by hand.
 

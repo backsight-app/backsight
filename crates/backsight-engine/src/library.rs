@@ -105,7 +105,7 @@ fn unix_ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-fn kind_of(ext: &str) -> Option<MediaKind> {
+pub(crate) fn kind_of(ext: &str) -> Option<MediaKind> {
     let c = Catalog::get();
     if c.containers.iter().any(|k| k.ext == ext) {
         Some(MediaKind::Video)

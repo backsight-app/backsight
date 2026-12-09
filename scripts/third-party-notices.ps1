@@ -46,7 +46,6 @@ $Text = @(
     "$Rule`n5. JavaScript in Backsight's window`n$Rule`n`nBacksight's window is built from these JavaScript packages.`n`n" + ($Script -join "`n")
     [IO.File]::ReadAllText((Join-Path $Parts 'nsis.txt'))
     [IO.File]::ReadAllText((Join-Path $Parts 'speech-models.txt'))
-    [IO.File]::ReadAllText((Join-Path $Parts 'video-downloader.txt'))
 ) | ForEach-Object { ($_ -replace "`r`n", "`n").TrimEnd() }
 # LF line ends, as .gitattributes stores every text file.
 $Text = ($Text -join "`n`n`n") + "`n"

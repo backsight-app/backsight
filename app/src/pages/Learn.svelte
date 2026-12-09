@@ -10,20 +10,16 @@
   import Term from "../lib/components/Term.svelte";
   import { glossary } from "../lib/content";
   import {
-    downloaderGet,
-    downloaderRemove,
-    downloaderStatus,
     learnAddFiles,
-    learnAddLink,
     learnChoose,
     learnDeleteVideo,
     learnForget,
     learnLearned,
     learnList,
+    learnOpen,
     learnRetry,
     learnStartOver,
     learnStop,
-    type Downloader,
     type Learn,
     type Learned,
     type Listed,
@@ -35,8 +31,6 @@
   const intro = glossary["learn-page"];
   const states: Record<string, string> = {
     ready: "Waiting to learn",
-    waiting: "Waiting to download",
-    downloading: "Downloading",
     learning: "Learning",
     learned: "Learned",
     stopped: "Stopped part way",
@@ -73,8 +67,6 @@
   ];
 
   let learn = $state<Learn>({ videos: [], games: [], live: null, line: "", can_listen: true });
-  let tools = $state<Downloader>({ installed: false, yt_dlp: "", deno: "", bytes: 0, getting: null });
-  let link = $state("");
   let problem = $state("");
   let dragging = $state(false);
   let busy = $state(false);
@@ -107,43 +99,20 @@
 
   async function refresh() {
     try {
-      [learn, tools] = await Promise.all([learnList(), downloaderStatus()]);
+      learn = await learnList();
     } catch (e) {
       problem = String(e);
     }
   }
 
-  function addLink() {
-    const url = link.trim();
-    if (!url) return;
-    void act(async () => {
-      await learnAddLink(url);
-      link = "";
-    });
-  }
-
-  async function removeTools() {
-    const yes = isTauri()
-      ? await ask("Remove the downloader? Videos already downloaded stay. You can get it again any time.", {
-          title: "Remove the downloader", kind: "warning", okLabel: "Remove", cancelLabel: "Keep",
-        })
-      : true;
-    if (yes) void act(downloaderRemove);
-  }
-
-  // The row's state, and the running download's or learning's progress, as one line.
+  // The row's state, and the running learning's progress, as one line.
   function progress(v: Listed): string {
     const live = learn.live && learn.live[0] === v.id ? learn.live[1] : null;
-    if (v.state === "failed") return v.path ? "Didn't learn" : "Didn't download";
+    if (v.state === "failed") return v.path ? "Didn't learn" : "Not downloaded";
     if (v.state === "ready" && !v.game) return "Pick the game";
     if (v.state === "ready" && !learn.can_listen) return "Needs captions";
     if (v.state === "learning") return live?.percent != null ? `Learning ${live.percent} %` : "Learning";
-    if (v.state !== "downloading") return states[v.state] ?? v.state;
-    if (!live || live.phase !== "Downloading") return live?.phase === "Joining" ? "Putting the picture and sound together" : "Getting ready";
-    const parts = [live.percent === null ? "Downloading" : `Downloading ${live.percent} %`];
-    if (live.bytes_per_s) parts.push(`${formatBytes(live.bytes_per_s)}/s`);
-    if (live.seconds_left !== null) parts.push(live.seconds_left < 60 ? "under a minute left" : `about ${Math.round(live.seconds_left / 60)} min left`);
-    return parts.join(" · ");
+    return states[v.state] ?? v.state;
   }
 
   // One change at a time, in the order made: a quick game edit then a "Whose video?" pick both land.
@@ -207,7 +176,7 @@
   onMount(() => {
     void refresh();
     if (!isTauri()) return;
-    // A download or getting the downloader moved on: at most a few times a second.
+    // Learning moved on, or a video arrived in the folder: at most a few times a second.
     let pending = false;
     const changed = listen("learn-changed", () => {
       if (pending) return;
@@ -241,30 +210,16 @@
       </button>
       <span class="dim">or drop videos on this page.</span>
     </div>
-    {#if tools.installed}
-      <form class="link-box" onsubmit={(e) => { e.preventDefault(); addLink(); }}>
-        <Term id="learn-link">Or paste a video's link</Term>
-        <div class="actions">
-          <label class="text-input grow">
-            <input type="url" placeholder="https://www.youtube.com/watch?v=…" aria-label="Video link" bind:value={link} />
-          </label>
-          <button type="submit" class="btn" disabled={busy || !link.trim()}>Download</button>
-        </div>
-        <p class="dim small">{glossary["learn-link"].short}</p>
-      </form>
-    {:else}
-      <div class="actions">
-        <button type="button" class="btn" onclick={() => act(downloaderGet)} disabled={busy || !!tools.getting}>
-          <Icon name="download" size={15} /> Get the downloader
-        </button>
-        <Term id="learn-downloader">To add videos by their link</Term>
-      </div>
-      {#if tools.getting}
-        <p class="dim">
-          Getting the downloader{tools.getting[1] ? `: ${Math.floor((tools.getting[0] * 100) / tools.getting[1])} %` : "…"}
-        </p>
-      {/if}
-    {/if}
+    <p class="dim small">
+      <Term id="learn-folder">Videos you put in your Learning videos folder</Term> show up here by themselves.
+      <button type="button" class="link" onclick={() => act(() => learnOpen("folder"))}>Open the folder</button>
+    </p>
+    <p class="dim small">
+      <Term id="learn-own-youtube">Your own YouTube videos:</Term> download one with the Download button in
+      <button type="button" class="link" onclick={() => act(() => learnOpen("studio"))}>YouTube Studio</button>,
+      or all of them at once with
+      <button type="button" class="link" onclick={() => act(() => learnOpen("takeout"))}>Google Takeout</button>.
+    </p>
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
     {#if waitingForCaptions}
       <p class="note">Learning listens to what is said in each video: press <strong>Download captions</strong> on the Audio &amp; captions page first.</p>
@@ -299,7 +254,7 @@
             <p class="dim">{v.game} · {v.own ? "Mine" : "Someone else's"}</p>
           {/if}
           <div class="choices">
-            {#if v.state !== "kept"}
+            {#if v.state !== "kept" && v.path}
             <div class="field">
               <Term id="learn-game">Which game is this?</Term>
               <label class="text-input" class:missing={!v.game}>
@@ -319,10 +274,10 @@
               <Select name={`whose-${v.id}`} label="Whose video?" value={v.own} choices={whose} onchange={(own) => choose(v, v.game, own)} />
             </div>
             {/if}
-            {#if v.state === "waiting" || v.state === "downloading" || v.state === "learning"}
+            {#if v.state === "learning"}
               <button type="button" class="btn" onclick={() => act(() => learnStop(v.id))} disabled={busy}>Stop</button>
             {:else}
-              {#if v.state === "failed"}
+              {#if v.state === "failed" && v.path}
                 <button type="button" class="btn" onclick={() => act(() => learnRetry(v.id))} disabled={busy}>Try again</button>
               {:else if v.state === "stopped"}
                 <button type="button" class="btn" title={glossary["learn-resume"].short} onclick={() => act(() => learnRetry(v.id))} disabled={busy}>
@@ -373,16 +328,10 @@
               {/if}
             </details>
           {/if}
-          {#if !v.game}<p class="note">Pick the game, so what Backsight learns goes with its other videos.</p>{/if}
+          {#if !v.game && v.path}<p class="note">Pick the game, so what Backsight learns goes with its other videos.</p>{/if}
         </li>
       {/each}
     </ul>
-  {/if}
-  {#if tools.installed}
-    <p class="dim small tools">
-      Downloader: yt-dlp {tools.yt_dlp} and Deno {tools.deno}, {formatBytes(tools.bytes)}, kept up to date by Backsight.
-      <button type="button" class="link" onclick={removeTools} disabled={busy}>Remove the downloader</button>
-    </p>
   {/if}
 </div>
 
@@ -495,15 +444,6 @@
     font-size: 12px;
     color: var(--text-dim);
   }
-  .link-box {
-    display: grid;
-    gap: 6px;
-    margin-top: 6px;
-    font-size: 13px;
-  }
-  .link-box .grow input {
-    width: 100%;
-  }
   .small {
     font-size: 12px;
   }
@@ -538,9 +478,6 @@
   .struck {
     text-decoration: line-through;
     color: var(--text-dim);
-  }
-  .tools {
-    padding: 0 4px;
   }
   .link {
     padding: 0;

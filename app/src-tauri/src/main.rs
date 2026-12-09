@@ -2451,7 +2451,7 @@ fn about_open(app: AppHandle, what: String) -> Result<(), String> {
 }
 
 /// No error back: the pages that call this don't show one, so a failure is logged.
-fn open_folder(dir: Option<PathBuf>) {
+pub(crate) fn open_folder(dir: Option<PathBuf>) {
     let Some(dir) = dir else {
         tracing::warn!("open folder: the folder's location is unknown");
         return;
@@ -2626,15 +2626,12 @@ fn main() {
             learn::learn_add_files,
             learn::learn_choose,
             learn::learn_forget,
+            learn::learn_open,
             learn::learn_learned,
             learn::learn_delete_video,
-            learn::learn_add_link,
             learn::learn_retry,
             learn::learn_start_over,
             learn::learn_stop,
-            learn::downloader_status,
-            learn::downloader_get,
-            learn::downloader_remove,
             shorts::video_still,
             titles::first_words,
             titles::stop_first_words,

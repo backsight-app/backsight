@@ -475,31 +475,14 @@ pub fn learn_add_file(source: &Path) -> Result<(), String> {
     })
 }
 
-/// Lists the link `url` on the Learn page, to be downloaded. Returns its id.
-pub fn learn_add_link(url: &str) -> Result<i64, String> {
-    let url = url.trim();
-    if !crate::download::is_link(url) {
-        return Err("Paste the video's address. It starts with https://".into());
-    }
-    let bank = learn_bank()?;
-    if bank.learn_has_link(url) {
-        return Err("That video is already on the list.".into());
-    }
-    bank.learn_add_link(url, kb::now_ms()).map_err(|e| {
-        tracing::warn!("knowledge: {e}");
-        LEARN_UNAVAILABLE.to_owned()
-    })
-}
+/// What a link listed while Backsight still downloaded them now says.
+pub const LINK_LEFT: &str =
+    "Backsight no longer downloads videos from links. Get the video yourself, add its file, then forget this row.";
 
-/// The links to download, oldest first.
-pub fn learn_to_download() -> Vec<(i64, String)> {
-    light().and_then(|b| b.learn_to_download().map_err(|e| tracing::warn!("knowledge: {e}")).ok()).unwrap_or_default()
-}
-
-/// Link `id`'s state and why it failed.
-pub fn learn_state(id: i64, state: &str, error: &str) {
+/// Links from before 0.1.25 that never became a file now say [`LINK_LEFT`].
+pub fn learn_links_left() {
     if let Some(b) = light()
-        && let Err(e) = b.learn_state(id, state, error)
+        && let Err(e) = b.learn_links_left(LINK_LEFT)
     {
         tracing::warn!("knowledge: {e}");
     }
@@ -527,44 +510,6 @@ pub fn learn_stage_done(id: i64, done: u32) -> bool {
 pub fn learn_start_over(id: i64) -> Result<(), String> {
     let bank = learn_bank()?;
     change_keeping_hud_honest(&bank, id, |b| b.learn_start_over(id).map(|()| true)).map(|_| ()).map_err(|e| {
-        tracing::warn!("knowledge: {e}");
-        LEARN_UNAVAILABLE.to_owned()
-    })
-}
-
-/// What yt-dlp said link `id` is: its title, and its game guessed from the title or the tags.
-pub fn learn_titled(id: i64, info: &crate::download::Info) {
-    let Some(b) = light() else { return };
-    let known = b.games();
-    let game = kb::learn::guess_game(&info.title, &known)
-        .or_else(|| kb::learn::guess_game(&info.tags.join(", "), &known))
-        .unwrap_or_default();
-    if let Err(e) = b.learn_titled(id, &info.title, &game) {
-        tracing::warn!("knowledge: {e}");
-    }
-}
-
-/// Link `id` was downloaded to `path`.
-pub fn learn_downloaded(id: i64, path: &Path) -> Result<(), String> {
-    let bank = learn_bank()?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let ident = kb::ident(path).map_err(|e| {
-        tracing::warn!("knowledge: can't read {}: {e}", path.display());
-        format!("Backsight couldn't read {name}.")
-    })?;
-    let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let p = path.to_string_lossy();
-    let added = kb::learn::Added {
-        ident: &ident,
-        path: &p,
-        name: &name,
-        title: "",
-        source_url: "",
-        game: "",
-        own: false,
-        bytes,
-    };
-    bank.learn_downloaded(id, &added, kb::now_ms()).map(|_| ()).map_err(|e| {
         tracing::warn!("knowledge: {e}");
         LEARN_UNAVAILABLE.to_owned()
     })

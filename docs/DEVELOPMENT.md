@@ -83,7 +83,7 @@ cargo bench -p backsight-engine
 
 # Fuzzing: feeds random input to the readers of files and text Backsight doesn't control
 # (settings, other apps' saved keys, media files, captions, AI answers, shorts and highlights
-# lists, Ollama's model details, what the video downloader prints). Needs nightly Rust and `cargo install cargo-fuzz`; the target
+# lists, Ollama's model details). Needs nightly Rust and `cargo install cargo-fuzz`; the target
 # list and Windows setup are at the top of fuzz/Cargo.toml. Not part of CI.
 cd fuzz; cargo +nightly fuzz run captions -- -max_total_time=600
 

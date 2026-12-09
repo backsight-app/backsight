@@ -425,7 +425,9 @@ Measured on an NVIDIA PC capturing an external 1440p HDR monitor into 1080p, wit
 - **Threading:** `FaceDetector` is agile; `CreateAsync()?.join()` and `DetectFacesAsync(&bitmap)?.join()` block, so call them on a worker thread, never a window's. No `RoInitialize` is needed: windows-core falls back to the process MTA on its own (as for screenshots above). Works unpackaged (checked on Windows 11 in the short-making child process's tests).
 - **What it finds:** frontal faces. On a 1080p frame of a real-life video scaled to 720 rows (starting the detector included, under 0.2 s) it found a frontal face about 56×86 pixels, but not a face in profile next to it; a person far away (about 30 pixels tall) is not found. `FaceBox` is in the scaled picture's pixels: multiply back. Windows N editions without the Media Feature Pack and Windows Server may have no detector: `Finder::new` is then `None` and framing follows the action.
 
-## Video downloader (yt-dlp and Deno, ADR 0024; researched 2026-11-27, check again when building)
+## Video downloader (yt-dlp and Deno, ADR 0024; researched 2026-11-27)
+
+Removed in 0.1.25; kept as a record in case it comes back.
 
 - **Its errors aren't UTF-8 on a pipe:** even with `PYTHONUTF8=1`, the standalone `yt-dlp.exe` writes stderr in the Windows code page (measured 2026-11-28: the apostrophe in "Sign in to confirm you're not a bot" arrives as byte 0x92). Read stderr as bytes and decode lossily; `read_to_string` fails and loses the whole message.
 

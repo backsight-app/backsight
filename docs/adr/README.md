@@ -27,4 +27,4 @@ Each ADR records one decision: the context, what we chose, what we gave up. New 
 | [0021](0021-shorts-framing.md) | Shorts follow the action, and a webcam box stacks the tall short | Accepted |
 | [0022](0022-knowledge-bank.md) | Learn from videos into a local knowledge bank | Accepted, not built yet |
 | [0023](0023-local-model-fit.md) | Pick the local AI model by how it fits the graphics card | Accepted |
-| [0024](0024-learn-page-and-downloader.md) | Learn from added videos, with a built-in downloader that fetches yt-dlp on first use | Accepted |
+| [0024](0024-learn-page-and-downloader.md) | Learn from added videos, with a built-in downloader that fetches yt-dlp on first use | Partly superseded (downloader removed in 0.1.25) |

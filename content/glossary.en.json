@@ -756,23 +756,18 @@
   },
   "learn-whose-other": {
     "term": "Someone else's",
-    "short": "Another creator's video, such as a download.",
+    "short": "Another creator's video.",
     "eli5": "Backsight learns from it at half weight, and your own videos always win over it."
   },
   "learn-folder": {
     "term": "Learning videos folder",
-    "short": "Where videos downloaded on the Learn page go.",
-    "eli5": "By default Backsight uses Videos\\Backsight Learning, next to your clips, so these videos never mix with your own. The Library doesn't show them."
+    "short": "Videos put here show up on the Learn page.",
+    "eli5": "By default Backsight uses Videos\\Backsight Learning, next to your clips, so these videos never mix with your own. Drop a video in and it shows up on the Learn page by itself within a minute. The Library doesn't show them."
   },
-  "learn-link": {
-    "term": "Paste a video's link",
-    "short": "Download only videos you may download. YouTube's terms apply.",
-    "eli5": "Copy a video's address from YouTube or another video site and paste it here. Backsight downloads it into your learning videos folder, up to 1080p. YouTube's terms say videos should only be downloaded with its own button, so download only videos you're allowed to."
-  },
-  "learn-downloader": {
-    "term": "Get the downloader",
-    "short": "Two free tools that download videos by their link.",
-    "eli5": "Backsight fetches yt-dlp and Deno, about 66 MB, from their own pages on GitHub and checks that they arrived whole. It keeps them up to date by itself, so links keep working when YouTube changes. You can remove them any time at the bottom of this page."
+  "learn-own-youtube": {
+    "term": "Your own YouTube videos",
+    "short": "Download your uploads from YouTube itself.",
+    "eli5": "YouTube Studio has a Download button for each video you uploaded. Google Takeout gets all of them at once. Backsight doesn't download videos itself: move the video files (from inside Takeout's zip) into your Learning videos folder."
   },
   "learn-resume": {
     "term": "Resume",

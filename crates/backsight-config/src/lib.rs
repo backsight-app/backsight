@@ -349,7 +349,7 @@ impl General {
         directories::UserDirs::new()?.video_dir().map(|d| d.join("Backsight"))
     }
 
-    /// Where downloaded videos to learn from go: `learn_folder`, or `Videos\Backsight Learning`
+    /// Where videos to learn from are put (the Learn page lists new ones by itself): `learn_folder`, or `Videos\Backsight Learning`
     /// when it's empty (beside the clips folder, so they never mix with the user's own clips).
     pub fn learn_dir(&self) -> Option<PathBuf> {
         if !self.learn_folder.is_empty() {

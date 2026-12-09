@@ -2,10 +2,7 @@
 //! thread: the knowledge bank may wait for a helper process that is writing.
 
 use backsight_config::Settings;
-use backsight_engine::{
-    downloader::{self, Live, Stop},
-    highlights, knowledge, tools,
-};
+use backsight_engine::{highlights, knowledge};
 use backsight_knowledge::learn::{stage, state};
 use std::{
     io::{BufRead, BufReader},
@@ -22,8 +19,16 @@ async fn off<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + '
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
-/// The download or learning running now: its video, how far it is (`line`: what learning is
-/// doing), and its stop flag (set by Stop, a recording starting or quitting; `by_user` says it was Stop).
+/// How far learning is, for the Learn page.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Live {
+    phase: &'static str,
+    /// 0 to 100.
+    percent: Option<u8>,
+}
+
+/// The learning running now: its video, how far it is (`line`: what it is doing), and its stop
+/// flag (set by Stop, a recording starting or quitting; `by_user` says it was Stop).
 struct Running {
     id: i64,
     live: Live,
@@ -48,8 +53,7 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("learn-changed", ());
 }
 
-/// What the Learn page shows: its videos, the games to choose from, the running download or
-/// learning (`line`: what learning is doing), and whether the captions model is there to learn with.
+/// What the Learn page shows: its videos, the games to choose from, the running (`line`: what learning is doing), and whether the captions model is there to learn with.
 #[derive(serde::Serialize)]
 pub struct Page {
     #[serde(flatten)]
@@ -71,15 +75,10 @@ pub async fn learn_list() -> Result<Page, String> {
     .await
 }
 
-/// Recording or quitting: a download now could take bandwidth from a game or a recording, and
-/// learning the processor.
+/// Recording or quitting: learning now would take the processor from a game or a recording.
 fn busy(app: &AppHandle) -> bool {
     let engine = app.state::<crate::Engine>();
     engine.quitting.load(Relaxed) || engine.recording.load(Relaxed)
-}
-
-fn have_tools() -> bool {
-    tools::dir().is_some_and(|d| tools::installed(&d))
 }
 
 /// The next video to learn from (with the captions model there): one whose file is gone fails.
@@ -103,15 +102,16 @@ fn next_to_learn(app: &AppHandle) -> Option<(i64, PathBuf, u32, bool)> {
     })
 }
 
-/// Starts the work, one job at a time: the links waiting to download (also those cut off when
-/// Backsight last ended), then the videos to learn from, and each one added later.
+/// Starts the work, one video at a time: the videos to learn from (also one cut off when Backsight
+/// last ended), and each one added later.
 pub fn start(app: &AppHandle) {
     let app = app.clone();
+    watch_folder(&app);
     std::thread::spawn(move || {
+        left_from_the_downloader();
         loop {
-            let download = have_tools().then(|| knowledge::learn_to_download().into_iter().next()).flatten();
-            let learn = if download.is_none() { next_to_learn(&app) } else { None };
-            if download.is_none() && learn.is_none() {
+            let learn = next_to_learn(&app);
+            if learn.is_none() {
                 // Also once a minute: the captions model may have arrived since.
                 let woken = WAKE.0.lock().unwrap_or_else(PoisonError::into_inner);
                 let (mut woken, _) = WAKE
@@ -125,10 +125,49 @@ pub fn start(app: &AppHandle) {
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
-            match (download, learn) {
-                (Some((id, url)), _) => run(&app, id, &url),
-                (None, Some((id, path, done, was))) => learn_from(&app, id, &path, done, was),
-                (None, None) => {}
+            if let Some((id, path, done, was)) = learn {
+                learn_from(&app, id, &path, done, was);
+            }
+        }
+    });
+}
+
+/// Lists each new video put in the Learning videos folder (see `learn_folder`), looking every
+/// half minute, never while recording.
+fn watch_folder(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let kept = backsight_config::app_dir().ok().map(|d| d.join("learn-folder-offered.txt"));
+        let mut watch = backsight_engine::learn_folder::Watch::new(kept);
+        loop {
+            std::thread::sleep(Duration::from_secs(30));
+            if busy(&app) {
+                continue;
+            }
+            let general = Settings::load().unwrap_or_default().general;
+            let Some(folder) = general.learn_dir() else { continue };
+            // A network share isn't looked at (Windows would sign in to it), nor the clips folder
+            // (every clip would become a video to learn from).
+            let clips = general.video_dir();
+            if !backsight_engine::library::on_this_pc(&folder) || clips.is_some_and(|c| folder.starts_with(c)) {
+                continue;
+            }
+            let listed = |path: &Path| {
+                let path = path.to_string_lossy();
+                knowledge::learn_list().is_ok_and(|l| l.videos.iter().any(|v| v.path == path))
+            };
+            let added = watch.look(&folder, |path| {
+                // Already listed (added by hand, or changed in place since): not a second row.
+                listed(path)
+                    || knowledge::learn_add_file(path)
+                        .inspect_err(|e| {
+                            tracing::warn!("learn: a video in the Learning videos folder wasn't added: {e}")
+                        })
+                        .is_ok()
+            });
+            if added {
+                wake();
+                changed(&app);
             }
         }
     });
@@ -263,76 +302,13 @@ fn learn_from(app: &AppHandle, id: i64, path: &Path, done: u32, was: bool) {
 /// How long the worker waits before trying again after the bank didn't keep a result.
 const BACK_OFF: Duration = Duration::from_secs(60);
 
-/// Downloads link `id`.
-fn run(app: &AppHandle, id: i64, url: &str) {
-    let stop = Arc::new(AtomicBool::new(false));
-    let live = Live { phase: "Getting ready", ..Live::default() };
-    *running() = Some(Running { id, live, line: String::new(), stop: stop.clone(), by_user: false });
-    knowledge::learn_state(id, state::DOWNLOADING, "");
-    changed(app);
-    // Stops it when a recording starts or Backsight quits (it waits and goes on later).
-    let done = Arc::new(AtomicBool::new(false));
-    let watcher = stop_when_busy(app, &stop, &done);
-    let folder = Settings::load().unwrap_or_default().general.learn_dir();
-    let result = (|| {
-        let folder = folder
-            .ok_or_else(|| Stop::Failed("Pick a folder for learning videos on Backsight's General page.".into()))?;
-        let (info, json) = downloader::details(url, &stop)?;
-        knowledge::learn_titled(id, &info);
-        changed(app);
-        let path = downloader::fetch(&info, &json, &folder, id, &stop, &mut |live| {
-            if let Some(r) = running().as_mut() {
-                r.live = live;
-            }
-            changed(app);
-        })?;
-        knowledge::learn_downloaded(id, &path).map_err(Stop::Failed)?;
-        Ok::<_, Stop>(info.title)
-    })();
-    done.store(true, Relaxed);
-    let _ = watcher.join();
-    let by_user = running().take().is_some_and(|r| r.by_user);
-    match result {
-        Ok(title) => {
-            crate::notify(app, "Video downloaded", &format!("{title} is ready to learn from on the Learn page."));
-        }
-        Err(Stop::Asked) if by_user => knowledge::learn_state(id, state::FAILED, STOPPED),
-        // A recording started or Backsight is quitting: it waits and goes on later.
-        Err(Stop::Asked) => knowledge::learn_state(id, state::WAITING, ""),
-        Err(Stop::Failed(message)) => {
-            knowledge::learn_state(id, state::FAILED, &message);
-            crate::notify(app, "Couldn't download the video", &message);
-        }
-    }
-    changed(app);
-}
-
 /// Why a video whose file was deleted can't be learned again (Start over, a new game or owner).
 const KEPT: &str = "The video was deleted, so Backsight can't learn from it again. Forget it instead.";
 
-const STOPPED: &str = "You stopped the download. Try again goes on where it stopped.";
-
-/// Adds the link `url` to download (the downloader must be there).
-#[tauri::command]
-pub async fn learn_add_link(url: String) -> Result<(), String> {
-    off(move || {
-        if !have_tools() {
-            return Err("Press Get the downloader first.".into());
-        }
-        knowledge::learn_add_link(&url)?;
-        wake();
-        Ok(())
-    })
-    .await
-}
-
-/// **Try again** on a failed download or learning, and **Resume** a stopped learning: each goes
-/// on where it stopped.
+/// **Try again** on a failed learning, and **Resume** a stopped one: each goes on where it stopped.
 #[tauri::command]
 pub async fn learn_retry(id: i64) -> Result<(), String> {
     off(move || {
-        // One of the two applies: a link is downloaded, a file is learned from.
-        knowledge::learn_state(id, state::WAITING, "");
         knowledge::learn_stage_state(id, state::READY, "");
         wake();
         Ok(())
@@ -363,8 +339,7 @@ pub async fn learn_start_over(id: i64) -> Result<(), String> {
     .await
 }
 
-/// **Stop** a download (running or waiting; Try again goes on where it stopped) or learning
-/// (Resume goes on where it stopped, Start over begins again).
+/// **Stop** learning (Resume goes on where it stopped, Start over begins again).
 #[tauri::command]
 pub async fn learn_stop(id: i64) -> Result<(), String> {
     off(move || {
@@ -372,66 +347,10 @@ pub async fn learn_stop(id: i64) -> Result<(), String> {
             r.by_user = true;
             r.stop.store(true, Relaxed);
         } else {
-            // One of the two applies: a link waiting to download, or a video left "learning" when
-            // Backsight last ended.
-            knowledge::learn_state(id, state::FAILED, STOPPED);
+            // A video left "learning" when Backsight last ended.
             knowledge::learn_stage_state(id, state::STOPPED, "");
         }
         Ok(())
-    })
-    .await
-}
-
-/// Getting the downloader: bytes done and to do, while it runs.
-static GETTING: Mutex<Option<(u64, u64)>> = Mutex::new(None);
-
-fn getting() -> std::sync::MutexGuard<'static, Option<(u64, u64)>> {
-    GETTING.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The downloader's state, and how far getting it is.
-#[derive(serde::Serialize)]
-pub struct Downloader {
-    #[serde(flatten)]
-    status: tools::Status,
-    getting: Option<(u64, u64)>,
-}
-
-#[tauri::command]
-pub async fn downloader_status() -> Result<Downloader, String> {
-    off(|| Ok(Downloader { status: tools::status(), getting: *getting() })).await
-}
-
-/// **Get the downloader**: yt-dlp and Deno from their own releases, checked.
-#[tauri::command]
-pub async fn downloader_get(app: AppHandle) -> Result<(), String> {
-    off(move || {
-        if getting().replace((0, 0)).is_some() {
-            return Ok(());
-        }
-        let result = tools::install(
-            &mut |done, total| {
-                *getting() = Some((done, total));
-                changed(&app);
-            },
-            &AtomicBool::new(false),
-        );
-        *getting() = None;
-        changed(&app);
-        wake();
-        result
-    })
-    .await
-}
-
-/// **Remove the downloader** (not while a download runs).
-#[tauri::command]
-pub async fn downloader_remove() -> Result<(), String> {
-    off(|| {
-        if running().as_ref().is_some_and(|r| r.live.phase != "Learning") {
-            return Err("Wait for the download to finish, or stop it, then remove the downloader.".into());
-        }
-        tools::remove()
     })
     .await
 }
@@ -511,15 +430,41 @@ pub async fn learn_delete_video(id: i64) -> Result<(), String> {
     .await
 }
 
-/// The Learning videos folder moved away from `old`: what stopped downloads fetched there goes
-/// (Try again starts them over in the new folder). Not the running one's: it ends there.
+/// What the link downloader (until 0.1.25) left: its programs (yt-dlp and Deno, which nothing
+/// updates any more), the half-done downloads in the Learning videos folder, and links that never
+/// became a file (they now say to add the file). Downloaded videos are the user's and stay.
+fn left_from_the_downloader() {
+    knowledge::learn_links_left();
+    if let Ok(dir) = backsight_config::app_dir() {
+        remove_folder(&dir.join("tools"));
+    }
+    if let Some(folder) = Settings::load().unwrap_or_default().general.learn_dir() {
+        left_folder(&folder);
+    }
+}
+
+/// The Learning videos folder moved away from `old` (or Backsight started): the half-done
+/// downloads there go. Only the numbered folders the downloader made, and `.downloading` itself
+/// only when that leaves it empty: another program's folder of that name stays.
 pub fn left_folder(old: &Path) {
-    let busy = running().as_ref().map(|r| r.id);
-    let Ok(entries) = std::fs::read_dir(old.join(".downloading")) else { return };
-    for id in entries.flatten().filter_map(|e| e.file_name().to_str()?.parse::<i64>().ok()) {
-        if Some(id) != busy {
-            downloader::drop_work(old, id);
+    let work = old.join(".downloading");
+    if !std::fs::symlink_metadata(&work).is_ok_and(|m| m.is_dir()) {
+        return; // missing, or a link: nothing of the downloader's
+    }
+    for e in std::fs::read_dir(&work).into_iter().flatten().flatten() {
+        if e.file_name().to_str().is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            remove_folder(&e.path());
         }
+    }
+    let _ = std::fs::remove_dir(&work);
+}
+
+/// Deletes folder `dir` and what is in it, unless it is a link or junction (that would point the
+/// delete at another folder).
+fn remove_folder(dir: &Path) {
+    let real = std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
+    if real && let Err(e) = std::fs::remove_dir_all(dir) {
+        tracing::warn!("learn: couldn't remove what the downloader left: {e}");
     }
 }
 
@@ -530,12 +475,28 @@ pub async fn learn_forget(id: i64) -> Result<(), String> {
         if running().as_ref().is_some_and(|r| r.id == id) {
             return Err("Stop it first, then forget the video.".into());
         }
-        knowledge::learn_forget(id)?;
-        // What a stopped or failed download had fetched so far.
-        if let Some(folder) = Settings::load().unwrap_or_default().general.learn_dir() {
-            downloader::drop_work(&folder, id);
-        }
-        Ok(())
+        knowledge::learn_forget(id)
     })
     .await
+}
+
+/// The Learn page's links: `folder` opens the Learning videos folder; `studio` and `takeout` open
+/// the pages where you download your own YouTube videos (YouTube Studio's Download button, Google
+/// Takeout for all of them). Only these fixed addresses.
+#[tauri::command(async)]
+pub fn learn_open(what: String) -> Result<(), String> {
+    let url = match what.as_str() {
+        "folder" => {
+            crate::open_folder(Settings::load().unwrap_or_default().general.learn_dir());
+            return Ok(());
+        }
+        "studio" => "https://studio.youtube.com/",
+        "takeout" => "https://takeout.google.com/",
+        _ => return Err("That link isn't available.".into()),
+    };
+    // explorer.exe opens a web address in the default browser, without a console window.
+    std::process::Command::new(crate::windows_dir().join("explorer.exe")).arg(url).spawn().map(drop).map_err(|e| {
+        tracing::warn!("learn: {what} couldn't open: {e}");
+        "Windows couldn't open your web browser.".to_owned()
+    })
 }

@@ -21,14 +21,11 @@ export type Listed = {
  * how many videos it was heard in, `wrong` the user said This was wrong. */
 export type Learned = { id: number; kind: string; key: string; value: string; videos: number; wrong: boolean };
 
-/** How far the running download is. */
-export type Live = { phase: string; percent: number | null; bytes_per_s: number | null; seconds_left: number | null };
+/** How far the running learning is. */
+export type Live = { phase: string; percent: number | null };
 
 /** `line`: what learning is doing now; `can_listen`: the captions model is there to learn with. */
 export type Learn = { videos: Listed[]; games: string[]; live: [number, Live] | null; line: string; can_listen: boolean };
-
-/** The downloader (yt-dlp and Deno): whether it is there, and getting it (bytes done, total). */
-export type Downloader = { installed: boolean; yt_dlp: string; deno: string; bytes: number; getting: [number, number] | null };
 
 const hour = 3_600_000;
 const mock: Learn = {
@@ -62,7 +59,6 @@ const mockLearned: Learned[] = [
   { id: 7, kind: "style", key: "wpm:v3", value: '{"v":168}', videos: 1, wrong: false },
   { id: 8, kind: "style", key: "length:v3", value: '{"v":38000}', videos: 1, wrong: false },
 ];
-const mockTools: Downloader ={ installed: false, yt_dlp: "", deno: "", bytes: 0, getting: null };
 
 export async function learnList(): Promise<Learn> {
   if (isTauri()) return invoke<Learn>("learn_list");
@@ -104,23 +100,13 @@ export async function learnDeleteVideo(id: number): Promise<void> {
   if (v) Object.assign(v, { state: "kept", bytes: 0 });
 }
 
-export async function learnAddLink(url: string): Promise<void> {
-  if (isTauri()) return invoke("learn_add_link", { url });
-  if (!mockTools.installed) throw "Press Get the downloader first.";
-  if (!/^https?:\/\/\S{4,}$/.test(url.trim())) throw "Paste the video's address. It starts with https://";
-  const id = Math.max(0, ...mock.videos.map((v) => v.id)) + 1;
-  mock.videos.unshift({ id, name: url, title: "SWIFTPLAY BREEZE VALORANT Full Gameplay! (No Commentary)", path: "", source_url: url, game: "Valorant", own: false, bytes: 0, state: "downloading", stages_done: 0, error: "", added_ms: Date.now() });
-  mock.live = [id, { phase: "Downloading", percent: 42, bytes_per_s: 6_500_000, seconds_left: 41 }];
-}
-
-/** Try again (a failed download or learning) and Resume (a stopped learning). */
+/** Try again (a failed learning) and Resume (a stopped one). */
 export async function learnRetry(id: number): Promise<void> {
   if (isTauri()) return invoke("learn_retry", { id });
   const v = mock.videos.find((v) => v.id === id);
   if (!v) return;
-  if (!v.path) return void Object.assign(v, { state: "waiting", error: "" });
   Object.assign(v, { state: "learning", error: "" });
-  mock.live = [id, { phase: "Learning", percent: 37, bytes_per_s: null, seconds_left: null }];
+  mock.live = [id, { phase: "Learning", percent: 37 }];
   mock.line = "Listening to what is said: 14:20 of 38:44, about 9 min left";
 }
 
@@ -134,21 +120,10 @@ export async function learnStop(id: number): Promise<void> {
   if (isTauri()) return invoke("learn_stop", { id });
   const v = mock.videos.find((v) => v.id === id);
   if (v?.state === "learning") Object.assign(v, { state: "stopped" });
-  else if (v) Object.assign(v, { state: "failed", error: "You stopped the download. Try again goes on where it stopped." });
   if (mock.live?.[0] === id) mock.live = null;
 }
 
-export async function downloaderStatus(): Promise<Downloader> {
-  if (isTauri()) return invoke<Downloader>("downloader_status");
-  return structuredClone(mockTools);
-}
-
-export async function downloaderGet(): Promise<void> {
-  if (isTauri()) return invoke("downloader_get");
-  Object.assign(mockTools, { installed: true, yt_dlp: "2026.11.23", deno: "v2.9.8", bytes: 104_000_000 });
-}
-
-export async function downloaderRemove(): Promise<void> {
-  if (isTauri()) return invoke("downloader_remove");
-  Object.assign(mockTools, { installed: false, yt_dlp: "", deno: "", bytes: 0 });
+/** The Learn page's links: the Learning videos folder, YouTube Studio, Google Takeout. */
+export async function learnOpen(what: "folder" | "studio" | "takeout"): Promise<void> {
+  if (isTauri()) return invoke("learn_open", { what });
 }

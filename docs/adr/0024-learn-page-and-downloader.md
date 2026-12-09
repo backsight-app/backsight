@@ -1,6 +1,6 @@
 # 0024. Learn from added videos, with a built-in downloader that fetches yt-dlp on first use
 
-- **Status:** Accepted
+- **Status:** Partly superseded 2026-12-08: the downloader was removed in 0.1.25 (YouTube's terms, and downloads kept breaking or slowing down). Videos now come in by file or through the Learning videos folder, which Backsight watches; the rest stands.
 - **Date:** 2026-11-27
 
 ## Context

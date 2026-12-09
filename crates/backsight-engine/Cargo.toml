@@ -71,10 +71,6 @@ windows = { workspace = true, features = [
 ] }
 # `#[implement]` (the process-loopback completion handler) expands to `::windows_core` paths.
 windows-core = "0.62"
-# The video downloader's tools (ADR 0024): the same HTTPS client and checks as the captions models.
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider", "system-proxy"] }
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
-sha2 = "0.10"
 
 [dev-dependencies]
 backsight-config.workspace = true

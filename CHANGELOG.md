@@ -2,6 +2,19 @@
 
 Each release lists **Major** and **Minor** changes. Versions are `0.1.<build>`; the newest section is also the release's notes on the [Releases page](https://github.com/backsight-app/backsight/releases).
 
+## 0.1.25 - 2026-12-08
+
+### Major
+
+- The video downloader is gone from the Learn page. YouTube's terms don't allow downloading videos with other tools, and downloads kept breaking or slowing down whenever YouTube changed. Backsight now removes the downloader's two programs (yt-dlp and Deno) from your PC by itself. Videos it already downloaded stay, with what it learned from them.
+- New: put a video in your **Learning videos folder** and it shows up on the Learn page by itself within about a minute, once it has finished copying. **Open the folder** is on the Learn page.
+- Your own YouTube videos: the Learn page links to **YouTube Studio**, which has a Download button for each video you uploaded, and to **Google Takeout**, which gets them all at once.
+
+### Minor
+
+- A link added in 0.1.24 that never finished downloading now says to get the video yourself and add its file.
+- Also in this version: everything new in 0.1.24 (see its notes on the Releases page) except its downloader. 0.1.24 went only to people who get new versions early.
+
 ## 0.1.24 - 2026-12-07
 
 ### Major
